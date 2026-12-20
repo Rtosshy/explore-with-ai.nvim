@@ -1,10 +1,10 @@
--- 依存なしの最小テストランナー。
+-- Minimal, dependency-free test runner.
 --
---   nvim --headless --clean -l tests/run.lua [spec ファイル ...]
+--   nvim --headless --clean -l tests/run.lua [spec files ...]
 --
--- 引数がなければ tests/ 以下の *_spec.lua をすべて実行する。
--- spec ファイルではグローバルの describe / it / before_each / eq が使える。
--- 1 ファイルごとに read_with_ai.* のモジュールを読み込み直す。
+-- With no arguments it runs every *_spec.lua under tests/.
+-- Spec files can use the globals describe / it / before_each / eq.
+-- read_with_ai.* modules are reloaded for each file.
 
 local root = vim.fs.dirname(vim.fs.dirname(vim.fs.normalize(debug.getinfo(1, "S").source:sub(2))))
 vim.opt.runtimepath:prepend(root)
@@ -49,7 +49,7 @@ function _G.it(name, fn)
   end
 end
 
---- 期待値と実際の値を比べる（テーブルは中身で比べる）。
+--- Compares expected and actual values (tables are compared by content).
 function _G.eq(expected, actual, msg)
   if not vim.deep_equal(expected, actual) then
     error(
