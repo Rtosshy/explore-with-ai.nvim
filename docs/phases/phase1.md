@@ -1,0 +1,85 @@
+# Phase 1：接続と「いまどこを見ているか」
+
+## 目的
+
+AI クライアントから、ユーザーが開いている nvim に繋がり、**ファイルを開いて、範囲を読んで、ハイライトで場所を示せる** ようにする。以降のフェーズはすべて、ここで作る接続の仕組み（レジストリ・`rpc.dispatch`・`hello`・エラーの形）の上に載る。
+
+## ゴール
+
+### Lua 側
+
+| モジュール | 作るもの |
+|---|---|
+| `init.lua` | `setup()`：ハイライトグループ（`ReadWithAiFocusLine` / `ReadWithAiFocusWord` / `ReadWithAiDim`）の定義、`ColorScheme` での定義し直し、`registry` の開始 |
+| `rpc.lua` | `dispatch(method, params)`。戻り値を `{ ok, result }` / `{ ok = false, error = { code, message, data } }` にそろえる。`pcall` でエラーを捕まえる。`hello` メソッド（`protocol = 1`） |
+| `api.lua` | `get_location` / `read_range` / `open` / `focus` / `clear_focus` |
+| `state.lua` | `win`（AI が操作するウィンドウ）と `current`（フォーカス） |
+| `core/focus.lua` | 行の背景色・単語の強調・`dim`・表示位置の調整（範囲が収まれば中央、収まらなければ先頭を画面の上に） |
+| `core/registry.lua` | `servers.json` の書き出し（`VimEnter` / `DirChanged` / `FocusGained` で更新、`VimLeavePre` で削除） |
+| `core/nav.lua`（一部） | treesitter で、位置を囲む関数の名前を求める（`get_location` / `open` の結果に使う）。取れなければ `nil` |
+
+- パスの解決（相対パスは nvim の cwd が基準）は `api` で行う。
+- `focus` の `opts.mode` は `none` と `dim` の両方を作る。既定は `dim`。
+
+### MCP 側
+
+| パッケージ | 作るもの |
+|---|---|
+| `internal/registry` | `servers.json` の読み込み、pid の生存確認（`syscall.Kill(pid, 0)`）、cwd での絞り込み、`last_focus` が最新のものを選ぶ |
+| `internal/nvimconn` | `READ_WITH_AI_SOCKET` の優先、遅延接続、`hello` によるバージョン確認、切断時に 1 回だけ再接続して再試行、`dispatch` 全体のタイムアウト（10 秒） |
+| `internal/format` | `formatCode`（`行番号│コード`）、`formatLocation`、`formatError`（コード・メッセージ・ヒント）、`nextHint` |
+| `internal/server` | ツールの表（`TOOLS`）と `handleTool`。`instructions`（このフェーズで使えるツールの分だけ） |
+
+**ツール**
+
+| ツール | dispatch | annotations |
+|---|---|---|
+| `nvim_where` | `get_location` | `readOnlyHint` |
+| `nvim_read` | `read_range` | `readOnlyHint` |
+| `nvim_open` | `open` | `destructiveHint: false` |
+| `nvim_focus` | `focus` | `destructiveHint: false` |
+
+- 結果は `content`（テキスト）と `structuredContent`（Lua の結果そのまま）の両方で返す。
+- `nvim_where` の結果のうち、`annotations` / `step depth` / `view` はこのフェーズでは常に `0` / `0` / `none` で構わない。
+
+### エラーコード
+
+このフェーズで返すもの：`NOT_CONNECTED` / `PROTOCOL_MISMATCH` / `INVALID_ARGS` / `FILE_NOT_FOUND` / `SYMBOL_NOT_FOUND`
+
+## 非ゴール
+
+| 作らないもの | 理由 | 扱う時期 |
+|---|---|---|
+| 解説（`nvim_annotate` ほか）・`layout.wrap` | 接続とフォーカスに絞る | → Phase 2 |
+| `nvim_clear`（解説も含めて全部消す） | 消す対象がフォーカスしかない。`clear_focus` は Lua の API としてだけ作り、ツールにはしない | → Phase 2 |
+| キーマップ（`<leader>ah` / `<leader>ac`） | 解説がないと意味がない | → Phase 2 |
+| LSP を使う操作（定義・参照・`step_in` / `step_out`） | | → Phase 3 |
+| `NO_LSP` / `NO_DEFINITION` / `AMBIGUOUS` / `LSP_TIMEOUT` / `STACK_EMPTY` | LSP を使わないので発生しない | → Phase 3 |
+| `nvim_open` の `symbol` 引数 | 同じ行の中での位置合わせは `step_in` と一緒に作る。このフェーズは `line` だけ | → Phase 3 |
+| 展開ビュー | | → Phase 4 |
+| 折りたたみ（fold）による範囲外の非表示 | 仕様で保留中 | → 未定 |
+| `state.win` を AI から切り替える手段 | 最初の current window に固定する。ウィンドウが閉じられたら、次の操作のときの current window を使い直すだけにする | → 未定 |
+| ユーザーの手動移動と AI の移動がぶつかったときの調停 | 仕様の未決事項。このフェーズでは AI の操作をそのまま実行する | → 未定 |
+| 複数の nvim から接続先を選ぶ UI・ツール | レジストリの自動選択と環境変数だけで足りるか、使ってから判断する | → 未定 |
+| MCP の `resources` / `prompts` | | → 未定 |
+| Windows 対応 | pid の生存確認・ソケットのパスが OS 依存のため | → 未定 |
+| ユーザーコマンド（`:ReadWithAi...`） | AI から使うことが先 | → 未定 |
+
+## 完了条件
+
+- [ ] `claude mcp add read-with-ai -- read-with-ai-mcp` で登録した Claude Code から、起動中の nvim でファイルを開き、範囲にフォーカスを当てられる
+- [ ] nvim をあとから起動しても、次のツール呼び出しで繋がる。nvim を再起動しても繋ぎ直せる
+- [ ] 死んだ pid のエントリ（ソケットだけ残っているもの）を選ばない
+- [ ] Lua とプロトコルのバージョンが合わないとき、`PROTOCOL_MISMATCH` とヒントを返す
+- [ ] `nvim_focus` の後、範囲外が暗くなり、単語が強調され、範囲が画面に収まっている
+- [ ] カラースキームを切り替えてもハイライトが消えない
+- [ ] ここまでの操作で、対象のバッファの `&modified` が 0 のまま・undo 履歴が増えていない
+- [ ] テスト
+  - Lua：`rpc.dispatch` のエラーの形、`focus` の extmark の数と表示位置、`registry` の書き出しと削除
+  - Go：`registry` の選び方（ダミーの `servers.json`）、`format*`、headless nvim を使った 4 ツールの結合テスト
+
+## 未決事項
+
+- [ ] `nvim_read` で一度に返してよい行数の上限（長すぎるときに切るか、エラーにするか）
+- [ ] `focus` の表示位置の調整で、ユーザーのスクロールをどこまで上書きしてよいか（毎回 `zz` 相当にするか、範囲が画面内にあれば動かさないか）
+- [ ] `servers.json` を複数の nvim が同時に書き換えたときの扱い（書き込みのたびに読み直して自分のエントリだけ更新する、で足りるか）

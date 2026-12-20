@@ -1,0 +1,178 @@
+# Lua 側の実装設計
+
+全体の設計は [README.md](README.md) を参照。
+
+MCP から呼ばれる入口は `rpc.dispatch` だけ（[README.md](README.md) の「階層設計」を参照）。公開 API はどれも **同期で構造化データ（テーブル）を返す**。AI 向けの文章にするのは MCP 側。
+
+## モジュール構成
+
+```
+lua/read_with_ai/
+├── init.lua          # setup()：ハイライト定義・autocmd・registry の開始・ユーザーコマンド
+├── rpc.lua           # L3: dispatch(method, params)・hello・エラーの形をそろえる
+├── api.lua           # L2: 公開 API（MCP ツールと 1 対 1）
+├── state.lua         # 状態（AI が操作するウィンドウ・ジャンプ履歴・フォーカス・解説）
+└── core/             # L1
+    ├── nav.lua       # LSP 定義・参照、ファイルを開く、treesitter で関数の範囲
+    ├── focus.lua     # フォーカスのハイライト・dim・スクロール位置
+    ├── annot.lua     # 解説（virt_lines）の追加・更新・削除・再描画
+    ├── layout.lua    # 折り返し・表示幅の計算（純粋関数）
+    ├── view.lua      # 展開ビュー（行のリスト・展開・閉じる・描き直し・位置の変換）
+    └── registry.lua  # ソケット情報の書き出し（servers.json）
+```
+
+## 共通ルール
+
+- **バッファを変更しない**：使うのは extmark・ウィンドウローカルなオプション・カーソル移動だけ。`nvim_buf_set_lines` などは使わない。
+- **ユーザーの設定を壊さない**：ウィンドウオプションやfoldの設定は変更しない（折りたたみは保留中）。
+- **名前空間を役割ごとに分ける**：`read_with_ai_focus` / `read_with_ai_dim` / `read_with_ai_annot`。消すときは名前空間ごと消す。
+- **対象ウィンドウ**：AI が操作するウィンドウを `state.win` に固定する。最初は current window を使う。ユーザーが別のウィンドウへ移っても、AI はそのウィンドウを操作し続ける（`nvim_win_call` を使う）。
+- 描画後は `vim.cmd.redraw()` を実行する。ターミナルにフォーカスがなくても画面が更新されるようにするため。
+
+## API ごとの処理
+
+### `open(file, line?, col?)`
+1. `nvim_win_call(state.win, function() vim.cmd.edit(file) end)` で開く。
+2. `nvim_win_set_cursor(state.win, {line, col})` で位置を合わせる。
+3. `focus(line, line)` を呼ぶ。
+4. 戻り値：`{ file, line, col, symbol = 関数名 }`（関数名は treesitter で囲んでいるノードから取る）
+
+### `step_in(symbol?, line?)`
+1. `symbol` を渡された場合は、`line`（なければ現在のフォーカス範囲）の中から `symbol` を探し、カーソルをそこへ移す。
+2. `client:request_sync("textDocument/definition", params, timeout, buf)` で定義の位置を **同期で** 取得する（RPC の中から呼んでも動くことを確認済み）。
+   - `params` は `vim.lsp.util.make_position_params(win, client.offset_encoding)` で作る。gopls は utf-16 なので、列の変換を間違えないこと。
+   - `vim.lsp.buf.definition()` は非同期で結果を返さないので使わない。
+3. 結果が 0 件ならエラーを返す。2 件以上なら候補一覧を返して、ジャンプはしない。
+4. 現在位置 `{buf, file, line, col, focus範囲}` を `state.stack` に積む。
+5. `vim.lsp.util.show_document(location, encoding, {focus = true})` でジャンプする。
+6. 定義の範囲を決める。treesitter で、カーソル位置を含む `function_declaration` や `method_declaration` などの親ノードを探す。見つからなければ ±15 行にする。
+7. その範囲を `focus` する。
+8. 戻り値：`{ file, line, col, range = {s, e}, code = 範囲のテキスト（行番号付き） }`
+
+### `step_out()`
+1. `state.stack` から取り出し、そのファイル・位置・フォーカス範囲に戻す。
+2. スタックが空ならエラーを返す。
+3. 戻り値：`{ file, line, depth = 残りのスタックの深さ }`
+
+### `references(symbol?)`
+- `textDocument/references` を同期で取得し、`{file, line, text}[]` を返す。移動はしない。
+
+### `focus(start, end, word?, opts?)`
+1. `read_with_ai_focus` 名前空間をクリアする。
+2. 範囲の各行に `line_hl_group = "ReadWithAiFocusLine"` を付ける。
+3. `word` があれば範囲内を検索し、最初に見つかった位置に `hl_group = "ReadWithAiFocusWord"` を付けて、カーソルもそこへ移す。
+4. `opts.mode` に応じて、範囲の外側を処理する（下の「範囲外の扱い」を参照）。
+5. 表示位置を合わせる：範囲が画面に収まるなら中央に、収まらなければ `start` が画面の上になるように `topline` を設定する。
+   - **このとき、仮想行（解説）の高さも含めて計算する**。`nvim_win_text_height(win, {start_row, end_row})` を使えば、仮想行を含んだ画面上の行数が取れる。
+6. `priority` は treesitter のハイライト（100）より高く（例：200）する。
+
+### 範囲外の扱い：`opts.mode = "none" | "dim"`
+
+| モード | 実装 | 長所 | 短所 |
+|---|---|---|---|
+| `none` | 何もしない | 邪魔にならない | フォーカス範囲がやや目立ちにくい |
+| `dim`（デフォルト案） | `read_with_ai_dim` 名前空間で、範囲外の全行に `hl_group = "ReadWithAiDim"`（`Comment` 系の淡い色）と `hl_eol = true` を付ける。`priority` は treesitter より高くする | ユーザーの fold 設定に一切触らない。スクロールすれば周りも読める | 範囲外も画面を占める |
+
+### 【保留】折りたたみ（fold）
+
+必要かどうか分からないため、いったん保留にする。試作して分かったことを残しておく。
+
+- **範囲外を畳む**：`foldmethod = "manual"` に変え、`zE` で既存の fold を消してから `1,(start-1)fold` と `(end+1),$fold` を作る。フォーカス範囲だけが画面に残る。
+  - ユーザーの fold 設定（`foldmethod` / `foldenable` / `foldlevel` / `foldtext` と、manual で作った fold）を一度壊すので、`mkview` で保存して `source` で戻す必要がある。
+  - fold はウィンドウローカルで、`:vsplit` すると引き継がれる。
+- **フォーカス範囲そのものを畳む**：その範囲に付けた解説（仮想行）も一緒に見えなくなる。`zo` で開けば再び表示される。
+  - 応用案：`step_out` するときに、読み終えた関数を解説ごと 1 行に畳み、「読了」の印にする。
+- 再開するときは、**フォーカス範囲と、解説を付けた行は絶対に畳まない** ことを前提にする。
+
+### `annotate(line, text, opts?)`
+1. `layout.wrap(text, width)` で折り返す。
+   - **`virt_lines` は自動で折り返されない**（200 文字の解説も画面上は 1 行のままで、はみ出た部分は表示されない）。そのため Lua 側で分割する。
+   - `width = nvim_win_get_width(win) - textoff`。`textoff` は `vim.fn.getwininfo(win)[1].textoff`（行番号列と sign 列の幅）。
+   - 幅の計算は `vim.fn.strdisplaywidth` を使う。日本語は 1 文字で 2 マス使う。
+2. 対象行のインデント（`vim.fn.indent(line)`）ぶん空白を先頭に入れ、先頭に `▍` などの目印を付ける。
+3. `nvim_buf_set_extmark(buf, ns_annot, line-1, 0, { virt_lines = ..., virt_lines_above = (position == "above"), id = ... })`
+4. `state.annotations[id] = { buf, line, text, position }` を保存する。元のテキストを持っておき、幅が変わったら折り返しをやり直す。
+5. 戻り値：`{ id }`
+
+- **再描画**：`WinResized` / `VimResized` の autocmd で、すべての解説を `layout.wrap` し直して extmark を更新する（同じ `id` を指定して `set_extmark` すれば上書きされる）。
+
+### 解説まわりの注意点
+
+| 問題 | 対応 |
+|---|---|
+| **1 行目の上に置いた解説が見えない**（`virt_lines_above` を 1 行目に付けても、`topline = 1` のままだと表示されない） | `vim.fn.winrestview({ topline = 1, topfill = 解説の行数 })` を実行する |
+| **閉じた fold の中の解説は表示されない**（fold が丸ごと 1 行になる） | ユーザーが自分で畳んだ場合も同じことが起きる。`annotate` / `focus` のときに、対象の行が閉じた fold の中にあれば（`foldclosed(line) ~= -1`）、`zv` でその部分だけ開く |
+| 解説の行には行番号が付かず、`j` / `k` でも止まらない | 仕様どおり（読むための表示なので） |
+| 解説の付いた行をユーザーが編集・削除した場合 | extmark は行に追従する。行が消えると extmark は消えずに隣の行へ寄るので、`state` 側の行番号は `nvim_buf_get_extmark_by_id` で取り直す |
+
+### `expand(symbol, opts?)`（ビュー）
+
+ビューは「行のリスト」で表す。各行が元のどこから来たかを持つ。
+
+```lua
+view = {
+  buf = vbuf,                 -- buftype=nofile, bufhidden=wipe, modifiable=false, filetype=元と同じ
+  origin = { win, buf, cursor, winview, statuscolumn, number },  -- B で戻るための情報
+  rows = {
+    { buf = src, lnum = 307, path = {} },              -- 元のコード（深さ 0）
+    { buf = src, lnum = 296, path = { 1 }, pad = 2,    -- 展開 1 の中身（深さ 1）
+      header = "Fprintln  print.go:295" },
+    { buf = src, lnum = 1201, path = { 1, 2 }, pad = 4 },  -- 展開 1 の中の展開 2（深さ 2）
+  },
+  next_id = 2,
+}
+```
+
+- `path`：その行が属している展開の id を、外側から順に並べたもの。深さは `#path`。
+- `pad`：呼び出し行のインデントの表示幅。展開した中身を呼び出し行より右に出すために使う。
+
+**展開の手順**
+1. ビューの行 → `rows[row]` で元のバッファと行番号に変換する。列は、ビューの行のテキストが元の行と同じなので、そのまま使える（`│` は inline の仮想テキストなので列をずらさない）。
+2. 元のバッファの LSP に `textDocument/definition` を同期で問い合わせる（`client:request_sync`）。結果が `LocationLink`（`targetUri` / `targetSelectionRange`）の場合にも対応する。
+3. 定義のあるファイルを、画面には出さずに読み込む：`vim.uri_to_bufnr` → `vim.fn.bufload`。`filetype` が空なら `vim.filetype.match` で設定する（treesitter と LSP が動くようにするため）。
+4. treesitter で、定義位置から親をたどって関数のノード（`function_declaration` / `method_declaration` / `func_literal` など）を見つける。その `body` フィールドの `{` と `}` の内側の行を、展開の中身にする。
+5. 中身の行を `rows` のカーソル行の直後に挿入する（新しい id を `path` に追加する）。
+6. ビュー全体を描き直す：`modifiable` を一時的にオンにして `nvim_buf_set_lines` → オフに戻す。名前空間をクリアしてから、各行に次の extmark を付け直す。
+   - `line_hl_group`：深さごとの背景色（`ReadWithAiExp1` 〜 `ReadWithAiExp5`）
+   - `virt_text_pos = "inline"`：`pad` ぶんの空白と、深さぶんの `│`
+   - 展開の先頭行には、`virt_lines_above` で見出し（`┌─ 関数名  ファイル:行`）
+
+**閉じる手順**：`path` にその展開の id を含む行をすべて取り除き、描き直す。
+
+**`statuscolumn`（B）**：`%!v:lua.require'read_with_ai'.stc()` を設定し、`rows[v:lnum].lnum`（元のファイルの行番号）を表示する。`v:virtnum ~= 0`（見出しの仮想行）のときは空白にする。展開した行は色を変える。ウィンドウとバッファの組み合わせにだけ効くよう、`vim.wo[win][0]` で設定する。`q` で戻るときに元の値へ戻す。
+
+## ハイライトグループ（`default = true` で定義し、ユーザーが上書きできるようにする）
+
+| グループ | 用途 | 初期値の案 |
+|---|---|---|
+| `ReadWithAiFocusLine` | フォーカス範囲の行 | `bg` を少しだけ明るくする |
+| `ReadWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字 |
+| `ReadWithAiDim` | 範囲外を暗くする | `Comment` にリンク |
+| `ReadWithAiAnnotation` | 解説 | 緑系のイタリック |
+| `ReadWithAiAnnotationSign` | 解説の先頭の目印 | `DiagnosticInfo` にリンク |
+
+カラースキームを切り替えても消えないように、`ColorScheme` の autocmd で定義し直す。
+
+## 状態（`state.lua`）
+
+```lua
+state = {
+  win = nil,             -- AI が操作するウィンドウ
+  stack = {},            -- step_in の履歴: { file, line, col, range }
+  current = nil,         -- 現在のフォーカス: { buf, range, word }
+  annotations = {},      -- id -> { buf, extmark_id, text, position }
+}
+```
+
+## 検証済みのこと（nvim v0.12.7 で確認）
+
+- extmark（`line_hl_group` / `virt_lines`）を付けても `&modified` は立たず、undo 履歴も増えない。
+- `virt_lines` は自動で折り返されない。200 文字の解説も、80 列のウィンドウで 1 行のまま表示される。
+- `virt_lines_above` を 1 行目に付けた場合、`topfill` を設定しないと表示されない。
+- 閉じた fold の中の行に付けた `virt_lines` は表示されない（高さに数えられない）。
+- `nvim_win_text_height` は、`virt_lines` の高さを `fill` として含めて返す。
+- manual fold は `:vsplit` で新しいウィンドウに引き継がれる。
+- RPC（`nvim_exec_lua`）の中から `client:request_sync("textDocument/definition", ...)` を呼んでも動く（gopls で 0.4ms）。
+- 仮想行にはカーソルが入らない。展開した行にカーソルを入れるには、本物の行（別バッファ）が必要。
+- ビュー（`buftype=nofile` で `filetype=go`）の行からでも、元のバッファの位置に変換すれば `gd` で定義へ飛べる。
+- ビューの中での再帰展開（`Fprintln` → `doPrintln` → `printArg`）が動く。ビューに何をしても、元の `print.go` の `&modified` は立たない。
