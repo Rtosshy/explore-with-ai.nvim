@@ -46,7 +46,17 @@ function M.dispatch(method, params)
     }
   end
 
-  local ok, res = pcall(fn, params or {})
+  -- A msgpack nil arrives as vim.NIL, not nil.
+  if params == nil or params == vim.NIL then
+    params = {}
+  elseif type(params) ~= "table" then
+    return {
+      ok = false,
+      error = { code = "INVALID_ARGS", message = "params must be a table, got " .. type(params) },
+    }
+  end
+
+  local ok, res = pcall(fn, params)
   if ok then
     return { ok = true, result = res }
   end

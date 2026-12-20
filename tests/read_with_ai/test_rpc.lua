@@ -28,4 +28,16 @@ T["unknown method returns an error instead of raising"] = function()
   eq(res.error.message, "unknown method: no_such_method")
 end
 
+T["vim.NIL params (msgpack nil over RPC) are treated as no params"] = function()
+  local res = child.lua_get([[rpc.dispatch("hello", vim.NIL)]])
+  eq(res.ok, true)
+end
+
+T["non-table params return an error instead of reaching the method"] = function()
+  local res = child.lua_get([[rpc.dispatch("hello", "oops")]])
+  eq(res.ok, false)
+  eq(res.error.code, "INVALID_ARGS")
+  eq(res.error.message, "params must be a table, got string")
+end
+
 return T
