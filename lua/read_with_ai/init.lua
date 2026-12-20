@@ -1,6 +1,6 @@
 --- read-with-ai.nvim
---- AI が起動中の Neovim を操作しながらコードリーディングを解説するためのプラグイン。
---- 仕様は docs/spec/ を参照。
+--- Lets an AI drive a running Neovim to explain code while reading it.
+--- See docs/spec/ for the specification.
 ---@class read_with_ai
 ---@field version string
 ---@field config read_with_ai.Config

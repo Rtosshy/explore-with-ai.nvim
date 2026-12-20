@@ -6,6 +6,7 @@
 | [lua.md](lua.md) | Lua 側（nvim プラグイン）の実装設計 |
 | [mcp.md](mcp.md) | MCP 側（Go のサーバー）の実装設計 |
 | [../adr/](../adr/) | 技術的な判断の記録 |
+| [../conventions.md](../conventions.md) | コーディング規約 |
 | [../phases/](../phases/README.md) | どの順番で作るか（フェーズごとのゴール・非ゴール・完了条件） |
 
 AI が起動中の Neovim を操作しながら、コードリーディングを解説するためのプラグイン + MCP サーバー。
