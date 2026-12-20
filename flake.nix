@@ -12,6 +12,11 @@
       url = "github:numtide/treefmt-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Lua test framework; pinned here so tests never download it.
+    mini-test = {
+      url = "github:nvim-mini/mini.test";
+      flake = false;
+    };
   };
 
   outputs =
@@ -21,6 +26,7 @@
       flake-utils,
       devshell,
       treefmt-nix,
+      mini-test,
       ...
     }:
     flake-utils.lib.eachDefaultSystem (
@@ -73,6 +79,11 @@
               name = "GOBIN";
               unset = true;
             }
+            # Read by tests/minimal_init.lua to put mini.test on runtimepath.
+            {
+              name = "READ_WITH_AI_MINI_TEST";
+              value = "${mini-test}";
+            }
           ];
 
           commands = [
@@ -86,8 +97,13 @@
             {
               category = "test";
               name = "test-lua";
-              help = "Lua tests in headless nvim [spec files ...]";
-              command = ''cd "$PRJ_ROOT" && nvim --headless --clean -l tests/run.lua "$@"'';
+              help = "Lua tests (mini.test) in headless nvim [test files ...]";
+              # Files given as arguments become nvim's arglist; run only those.
+              command = ''
+                cd "$PRJ_ROOT" && nvim --headless --noplugin -u tests/minimal_init.lua \
+                  -c "lua MiniTest.run(#vim.fn.argv() > 0 and { collect = { find_files = vim.fn.argv } } or nil)" \
+                  "$@"
+              '';
             }
             {
               category = "test";
