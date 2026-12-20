@@ -250,5 +250,5 @@ nextHint(toolName) -> "next: ..."         // ツールごとに、次にでき�
 
 - **単体テスト**：`format*` と `resolveSocket`（ダミーの servers.json を使う）。
 - **結合テスト**：`nvim --headless --listen <tmp>` で nvim を起動し、プラグインを読み込んでから、MCP サーバーに `tools/call` を送る。結果のテキストと、nvim の状態（extmark の数、カーソルの位置、`&modified` が 0 のままであること）を確かめる。
-- **分け方**：nvim を起動するテストのファイルには `//go:build integration` を付ける。`go test ./...`（`make test-go`）は単体テストだけ、`go test -tags integration ./...`（`make test-integration`）は結合テストも含めて実行する。
+- **分け方**：nvim を起動するテストのファイルには `//go:build integration` を付ける。`go test ./...`（開発シェルの `test-go`）は単体テストだけ、`go test -tags integration ./...`（`test-integration`）は結合テストも含めて実行する。
 - **nvim の用意**：`internal/nvimtest` の `Start(t)` を使う（テスト専用の道具。`httptest` と同じ位置づけ）。`nvimtest_test.go` はこの道具自体の自己テストで、これも nvim を使うので `integration` タグを付ける。
