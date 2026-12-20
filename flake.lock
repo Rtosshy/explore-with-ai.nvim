@@ -38,6 +38,22 @@
         "type": "github"
       }
     },
+    "mini-test": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795178957,
+        "narHash": "sha256-rDDMTTQ6h3mtYOwOp0a6dcrP3iWGrsau/P1FdjoxniM=",
+        "owner": "nvim-mini",
+        "repo": "mini.test",
+        "rev": "e0ef84ad615f8348f451ee29b1d220cb93f6946c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nvim-mini",
+        "repo": "mini.test",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1797493581,
@@ -58,6 +74,7 @@
       "inputs": {
         "devshell": "devshell",
         "flake-utils": "flake-utils",
+        "mini-test": "mini-test",
         "nixpkgs": "nixpkgs",
         "treefmt-nix": "treefmt-nix"
       }

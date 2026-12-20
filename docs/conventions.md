@@ -54,8 +54,11 @@ return M
 
 ### テスト
 
-- `tests/<require のパス>_spec.lua` に置く（例：`read_with_ai.core.nav` → `tests/read_with_ai/core/nav_spec.lua`）。
-- `describe` / `it` / `before_each` / `eq` を使う（`tests/run.lua` が用意する）。
+- テストフレームワークは [mini.test](https://github.com/nvim-mini/mini.test)。flake の input で固定していて、開発シェルが環境変数 `READ_WITH_AI_MINI_TEST` でパスを渡す。
+- `tests/<require のパスのディレクトリ>/test_<モジュール名>.lua` に置く（例：`read_with_ai.core.nav` → `tests/read_with_ai/core/test_nav.lua`）。mini.test は `tests/**/test_*.lua` を集める。
+- 各テストは子プロセスの nvim（`MiniTest.new_child_neovim()`）で動かし、`pre_case` で `child.restart({ "-u", "tests/minimal_init.lua" })` してテスト間で状態を持ち越さない。
+- `tests/minimal_init.lua` は `runtimepath` を作り直す（リポジトリ・mini.test・nvim 本体だけにする）。ユーザーの nvim の設定やプラグインを読み込まないため。
+- 1ファイルだけ実行するときは `test-lua tests/read_with_ai/test_init.lua`。
 
 ## Go
 
