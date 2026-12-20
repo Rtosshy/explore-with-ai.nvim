@@ -50,8 +50,9 @@
             gopls
             golangci-lint
 
-            # Lua (plugin)
-            neovim
+            # Lua (plugin). neovim is deliberately not here: it would shadow
+            # the user's own (configured) nvim on PATH inside this shell.
+            # Tests use whatever nvim is on PATH.
             stylua
             lua-language-server
           ];
