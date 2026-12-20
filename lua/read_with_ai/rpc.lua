@@ -7,9 +7,9 @@
 ---   { ok = false, error = { code = "...", message = "...", data = ... } }
 --- and never raises, so errors never leak as raw RPC errors.
 ---@class read_with_ai.rpc
+---@field protocol integer Bumped when dispatch or any method changes incompatibly.
 local M = {}
 
---- Bumped when the shape of dispatch or of any method changes incompatibly.
 M.protocol = 1
 
 ---@class read_with_ai.rpc.Error
