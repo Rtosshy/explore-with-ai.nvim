@@ -1,0 +1,62 @@
+--- The only entry point called from outside Neovim (the MCP server):
+---
+---   require("read_with_ai.rpc").dispatch(method, params)
+---
+--- Every call returns one of
+---   { ok = true,  result = ... }
+---   { ok = false, error = { code = "...", message = "...", data = ... } }
+--- and never raises, so errors never leak as raw RPC errors.
+---@class read_with_ai.rpc
+local M = {}
+
+--- Bumped when the shape of dispatch or of any method changes incompatibly.
+M.protocol = 1
+
+---@class read_with_ai.rpc.Error
+---@field code string
+---@field message string
+---@field data? any
+
+---@class read_with_ai.rpc.Response
+---@field ok boolean
+---@field result? any
+---@field error? read_with_ai.rpc.Error
+
+---@type table<string, fun(params: table): any>
+local methods = {}
+
+function methods.hello()
+  local v = vim.version()
+  return {
+    protocol = M.protocol,
+    plugin_version = require("read_with_ai").version,
+    nvim_version = string.format("%d.%d.%d", v.major, v.minor, v.patch),
+  }
+end
+
+---@param method string
+---@param params? table
+---@return read_with_ai.rpc.Response
+function M.dispatch(method, params)
+  local fn = methods[method]
+  if fn == nil then
+    return {
+      ok = false,
+      error = { code = "INVALID_ARGS", message = "unknown method: " .. tostring(method) },
+    }
+  end
+
+  local ok, res = pcall(fn, params or {})
+  if ok then
+    return { ok = true, result = res }
+  end
+
+  -- Expected errors are raised as error({ code = ..., message = ... }).
+  if type(res) == "table" and type(res.code) == "string" then
+    return { ok = false, error = res }
+  end
+  -- Anything else is a bug in the plugin.
+  return { ok = false, error = { code = "INTERNAL", message = tostring(res) } }
+end
+
+return M

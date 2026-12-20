@@ -1,0 +1,31 @@
+-- Tests for lua/read_with_ai/rpc.lua.
+
+local child = MiniTest.new_child_neovim()
+local eq = MiniTest.expect.equality
+
+local T = MiniTest.new_set({
+  hooks = {
+    pre_case = function()
+      child.restart({ "-u", "tests/minimal_init.lua" })
+      child.lua([[rpc = require("read_with_ai.rpc")]])
+    end,
+    post_once = child.stop,
+  },
+})
+
+T["hello returns protocol and versions"] = function()
+  local res = child.lua_get([[rpc.dispatch("hello")]])
+  eq(res.ok, true)
+  eq(res.result.protocol, 1)
+  eq(res.result.plugin_version, child.lua_get([[require("read_with_ai").version]]))
+  eq(type(res.result.nvim_version), "string")
+end
+
+T["unknown method returns an error instead of raising"] = function()
+  local res = child.lua_get([[rpc.dispatch("no_such_method")]])
+  eq(res.ok, false)
+  eq(res.error.code, "INVALID_ARGS")
+  eq(res.error.message, "unknown method: no_such_method")
+end
+
+return T
