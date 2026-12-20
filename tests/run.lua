@@ -53,7 +53,11 @@ end
 function _G.eq(expected, actual, msg)
   if not vim.deep_equal(expected, actual) then
     error(
-      ("%sexpected: %s\n  actual: %s"):format(msg and (msg .. "\n  ") or "", vim.inspect(expected), vim.inspect(actual)),
+      ("%sexpected: %s\n  actual: %s"):format(
+        msg and (msg .. "\n  ") or "",
+        vim.inspect(expected),
+        vim.inspect(actual)
+      ),
       2
     )
   end
@@ -79,7 +83,7 @@ if #files == 0 then
 end
 
 for _, file in ipairs(files) do
-  io.stdout:write(vim.fn.fnamemodify(file, ":." ) .. "\n")
+  io.stdout:write(vim.fn.fnamemodify(file, ":.") .. "\n")
   reset_modules()
   local ok, err = pcall(dofile, file)
   if not ok then

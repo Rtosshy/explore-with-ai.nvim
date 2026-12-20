@@ -1,6 +1,6 @@
 module github.com/Rtosshy/read-with-ai.nvim/mcp
 
-go 1.27.5
+go 1.27.0
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1

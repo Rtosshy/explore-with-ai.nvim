@@ -40,6 +40,9 @@ func Start(t testing.TB) *Instance {
 	t.Helper()
 	bin, err := exec.LookPath("nvim")
 	if err != nil {
+		// NOTE: a skip counts as a pass, so a CI job without nvim would report
+		// success while never running these integration tests. When CI is set
+		// up, fail here instead (e.g. t.Fatal when the CI env var is set).
 		t.Skip("nvim not found in PATH")
 	}
 
