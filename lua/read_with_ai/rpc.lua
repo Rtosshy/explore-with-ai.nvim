@@ -52,8 +52,17 @@ function M.dispatch(method, params)
   end
 
   -- Expected errors are raised as error({ code = ..., message = ... }).
+  -- Rebuild the table so only code, message and data cross the boundary,
+  -- and message is always a string.
   if type(res) == "table" and type(res.code) == "string" then
-    return { ok = false, error = res }
+    return {
+      ok = false,
+      error = {
+        code = res.code,
+        message = res.message ~= nil and tostring(res.message) or res.code,
+        data = res.data,
+      },
+    }
   end
   -- Anything else is a bug in the plugin.
   return { ok = false, error = { code = "INTERNAL", message = tostring(res) } }
