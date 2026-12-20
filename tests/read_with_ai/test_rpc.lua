@@ -18,7 +18,7 @@ T["hello returns protocol and versions"] = function()
   eq(res.ok, true)
   eq(res.result.protocol, 1)
   eq(res.result.plugin_version, child.lua_get([[require("read_with_ai").version]]))
-  eq(type(res.result.nvim_version), "string")
+  eq(res.result.nvim_version, child.lua_get("tostring(vim.version())"))
 end
 
 T["unknown method returns an error instead of raising"] = function()

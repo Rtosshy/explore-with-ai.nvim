@@ -26,11 +26,11 @@ M.protocol = 1
 local methods = {}
 
 function methods.hello()
-  local v = vim.version()
   return {
     protocol = M.protocol,
     plugin_version = require("read_with_ai").version,
-    nvim_version = string.format("%d.%d.%d", v.major, v.minor, v.patch),
+    -- tostring keeps the prerelease suffix (e.g. "0.12.0-dev").
+    nvim_version = tostring(vim.version()),
   }
 end
 
