@@ -1,9 +1,13 @@
+//go:build integration
+
 package nvimtest
 
 import "testing"
 
-// TestStartLoadsPlugin checks that the headless nvim can require the plugin
-// from the repository root.
+// TestStartLoadsPlugin is a self-test of the harness: it checks that Start
+// launches nvim, connects, and puts the repository on runtimepath so the
+// plugin can be required. It needs a real nvim, so it only runs with
+// `-tags integration`.
 func TestStartLoadsPlugin(t *testing.T) {
 	inst := Start(t)
 
