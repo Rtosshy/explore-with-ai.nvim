@@ -59,6 +59,10 @@ return M
 - 各テストは子プロセスの nvim（`MiniTest.new_child_neovim()`）で動かし、`pre_case` で `child.restart({ "-u", "tests/minimal_init.lua" })` してテスト間で状態を持ち越さない。
 - `tests/minimal_init.lua` は `runtimepath` を作り直す（リポジトリ・mini.test・nvim 本体だけにする）。ユーザーの nvim の設定やプラグインを読み込まないため。
 - 1ファイルだけ実行するときは `test-lua tests/read_with_ai/test_init.lua`。
+- **単体テストはなるべく書き、1 つのテストが保証する範囲を小さくする**。分岐の多い処理は小さな関数に分け、関数ごとにテストする。失敗したときに、どの関数が悪いかがすぐ分かるように。
+  - テストのためだけに公開する内部の関数は、名前を `_` で始め、`---@package` を付ける（例：`M._decode`）。モジュールの外からは呼ばない。`---@package` があれば、外のファイルから使ったときに lua-language-server が警告（`invisible`）を出す。
+  - 内部の関数を呼ぶテストのファイルは、先頭に `---@diagnostic disable: invisible` を書く（意図して内部に触れていることを示す）。
+  - それらを組み合わせる公開の関数のテストでは、組み合わせて足した分だけを確かめる（部品の分岐をもう一度確かめない）。
 
 ## Go
 
