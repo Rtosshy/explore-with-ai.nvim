@@ -16,6 +16,7 @@ M.config = vim.deepcopy(defaults)
 ---@param opts? read_with_ai.Config
 function M.setup(opts)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
+  require("read_with_ai.core.registry").start()
 end
 
 return M

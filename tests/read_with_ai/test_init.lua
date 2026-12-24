@@ -30,4 +30,9 @@ T["setup()"]["merges user options"] = function()
   eq(child.lua_get("M.config"), { foo = { bar = 1 } })
 end
 
+T["setup()"]["starts the registry"] = function()
+  child.lua("M.setup()")
+  eq(child.lua_get([[vim.uv.fs_stat(require("read_with_ai.core.registry").path()) ~= nil]]), true)
+end
+
 return T
