@@ -42,6 +42,7 @@ return M
 - `require` しただけでは何も起こさない。キーマップ・autocmd・ハイライトグループの登録は `setup()` で行う。
 - autocmd は `nvim_create_augroup(name, { clear = true })` の中に作る（`setup()` が2回呼ばれても二重に登録されないように）。
 - `setup()` が呼ばれなくても初期値で動くようにする（AI は RPC から `setup()` を通らずに呼ぶ）。
+  - ただし `registry`（`servers.json` への登録）は `setup()` で始める。`setup()` を呼ばない使い方には対応しない。
 
 ### 状態と表示
 
