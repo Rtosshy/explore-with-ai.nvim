@@ -60,6 +60,7 @@ end
 function M._write(path, entry)
   -- Encode before opening, so a failure here leaves no temporary file.
   local text = vim.json.encode(entry)
+  -- mkdir raises E739 itself, naming the directory and the reason.
   vim.fn.mkdir(vim.fs.dirname(path), "p")
   local tmp = path .. ".tmp"
   local f = assert(io.open(tmp, "w"))
@@ -101,8 +102,8 @@ end
 
 --- Removes this process's file. A file that is already gone is fine.
 function M.unregister()
-  local ok, err, code = os.remove(M.path())
-  if not ok and code ~= 2 then -- 2 = ENOENT
+  local ok, err, name = vim.uv.fs_unlink(M.path())
+  if not ok and name ~= "ENOENT" then
     error(("removing %s: %s"):format(M.path(), err))
   end
 end

@@ -32,7 +32,7 @@ end
 
 T["setup()"]["starts the registry"] = function()
   -- The child has no UI, and the registry skips Neovims without one.
-  child.lua([[require("read_with_ai.core.registry")._has_ui = function() return true end]])
+  child.lua("vim.api.nvim_list_uis = function() return { { width = 80 } } end")
   child.lua("M.setup()")
   eq(child.lua_get([[vim.uv.fs_stat(require("read_with_ai.core.registry").path()) ~= nil]]), true)
 end

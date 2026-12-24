@@ -128,7 +128,13 @@ T["_write()"]["raises when the directory cannot be created"] = function()
     vim.fn.mkdir(vim.fs.dirname(registry.dir()), "p")
     vim.fn.writefile({}, registry.dir())
   ]])
-  eq(child.lua_get("pcall(registry._write, registry.path(), ...)", { entry() }), false)
+  child.lua([[ok, err = pcall(registry._write, registry.path(), ...)]], { entry() })
+  eq(child.lua_get("ok"), false)
+  -- The error (E739 from mkdir) names the directory, not the temporary file.
+  eq(
+    child.lua_get([[err:find("E739: Cannot create directory " .. registry.dir(), 1, true) ~= nil]]),
+    true
+  )
 end
 
 T["_write()"]["raises and leaves no file when encoding fails"] = function()
@@ -292,7 +298,9 @@ end
 T["unregister()"]["raises when the file cannot be removed"] = function()
   -- A non-empty directory where the file should be makes remove fail.
   child.lua([[vim.fn.mkdir(registry.path() .. "/x", "p")]])
-  eq(child.lua_get("pcall(registry.unregister)"), false)
+  child.lua("ok, err = pcall(registry.unregister)")
+  eq(child.lua_get("ok"), false)
+  eq(child.lua_get([[err:find("removing " .. registry.path(), 1, true) ~= nil]]), true)
 end
 
 -- start -----------------------------------------------------------------
