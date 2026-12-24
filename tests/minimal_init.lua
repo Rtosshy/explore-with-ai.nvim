@@ -23,4 +23,8 @@ end, vim.opt.runtimepath:get())
 vim.opt.runtimepath = vim.list_extend({ root, mini_test }, builtin)
 vim.opt.packpath = ""
 
+-- Point stdpath("state") at a fresh directory so tests never touch the real
+-- registry files (the registry writes there from setup()).
+vim.env.XDG_STATE_HOME = vim.fn.tempname()
+
 require("mini.test").setup()

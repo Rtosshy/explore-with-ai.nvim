@@ -48,7 +48,7 @@ mcp/
 └── internal/
     ├── server/            # ツールの登録（TOOLS の表）、handleTool
     ├── nvimconn/          # resolveSocket / connect / dispatch（再接続を含む）
-    ├── registry/          # servers.json の読み込み、pid の生存確認
+    ├── registry/          # servers/*.json の読み込み、pid の生存確認
     └── format/            # formatCode / formatError / formatViewTree / nextHint
 ```
 
@@ -201,11 +201,12 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 // --- 接続 ---
 resolveSocket() -> socketPath
     1. 環境変数 READ_WITH_AI_SOCKET があれば返す
-    2. stdpath("state")/read-with-ai/servers.json を読む
+    2. stdpath("state")/read-with-ai/servers/*.json をすべて読む（nvim ごとに 1 ファイル）
        （MCP は nvim の stdpath を知らないので、OS ごとの既定パスを計算する。
         例：macOS / Linux は $XDG_STATE_HOME/nvim か ~/.local/state/nvim）
-    3. pid が生きているエントリだけに絞り、cwd が自分の cwd と一致する（または親である）もののうち、
-       last_focus が最新のものを返す
+       読めない・形のおかしいファイルは、そのファイルだけを無視する
+    3. pid が生きているものだけに絞り、cwd が自分の cwd と一致する（または親である）もののうち、
+       updated_at が最新のものを返す
     4. 見つからなければ NOT_CONNECTED
 
 connect() -> Client
@@ -248,7 +249,7 @@ nextHint(toolName) -> "next: ..."         // ツールごとに、次にでき�
 
 ## テスト
 
-- **単体テスト**：`format*` と `resolveSocket`（ダミーの servers.json を使う）。
+- **単体テスト**：`format*` と `resolveSocket`（ダミーの servers/*.json を使う）。
 - **結合テスト**：`nvim --headless --listen <tmp>` で nvim を起動し、プラグインを読み込んでから、MCP サーバーに `tools/call` を送る。結果のテキストと、nvim の状態（extmark の数、カーソルの位置、`&modified` が 0 のままであること）を確かめる。
 - **分け方**：nvim を起動するテストのファイルには `//go:build integration` を付ける。`go test ./...`（開発シェルの `test-go`）は単体テストだけ、`go test -tags integration ./...`（`test-integration`）は結合テストも含めて実行する。
 - **nvim の用意**：`internal/nvimtest` の `Start(t)` を使う（テスト専用の道具。`httptest` と同じ位置づけ）。`nvimtest_test.go` はこの道具自体の自己テストで、これも nvim を使うので `integration` タグを付ける。
