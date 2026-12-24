@@ -15,7 +15,7 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 | `api.lua` | `get_location` / `read_range` / `open` / `focus` / `clear_focus` |
 | `state.lua` | `win`（AI が操作するウィンドウ）と `current`（フォーカス） |
 | `core/focus.lua` | 行の背景色・単語の強調・`dim`・表示位置の調整（範囲が収まれば中央、収まらなければ先頭を画面の上に） |
-| `core/registry.lua` | `servers.json` の書き出し（`VimEnter` / `DirChanged` / `FocusGained` で更新、`VimLeavePre` で削除） |
+| `core/registry.lua` | 自分の `servers/<pid>.json` の書き出し（`VimEnter` / `DirChanged` / `FocusGained` で更新、`VimLeavePre` で削除） |
 | `core/nav.lua`（一部） | treesitter で、位置を囲む関数の名前を求める（`get_location` / `open` の結果に使う）。取れなければ `nil` |
 
 - パスの解決（相対パスは nvim の cwd が基準）は `api` で行う。
@@ -25,7 +25,7 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 
 | パッケージ | 作るもの |
 |---|---|
-| `internal/registry` | `servers.json` の読み込み、pid の生存確認（`syscall.Kill(pid, 0)`）、cwd での絞り込み、`updated_at` が最新のものを選ぶ |
+| `internal/registry` | `servers/*.json` の読み込み、pid の生存確認（`syscall.Kill(pid, 0)`）、cwd での絞り込み、`updated_at` が最新のものを選ぶ |
 | `internal/nvimconn` | `READ_WITH_AI_SOCKET` の優先、遅延接続、`hello` によるバージョン確認、切断時に 1 回だけ再接続して再試行、`dispatch` 全体のタイムアウト（10 秒） |
 | `internal/format` | `formatCode`（`行番号│コード`）、`formatLocation`、`formatError`（コード・メッセージ・ヒント）、`nextHint` |
 | `internal/server` | ツールの表（`TOOLS`）と `handleTool`。`instructions`（このフェーズで使えるツールの分だけ） |
@@ -76,10 +76,10 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 - [ ] ここまでの操作で、対象のバッファの `&modified` が 0 のまま・undo 履歴が増えていない
 - [ ] テスト
   - Lua：`rpc.dispatch` のエラーの形、`focus` の extmark の数と表示位置、`registry` の書き出しと削除
-  - Go：`registry` の選び方（ダミーの `servers.json`）、`format*`、headless nvim を使った 4 ツールの結合テスト
+  - Go：`registry` の選び方（ダミーの `servers/*.json`）、`format*`、headless nvim を使った 4 ツールの結合テスト
 
 ## 未決事項
 
 - [ ] `nvim_read` で一度に返してよい行数の上限（長すぎるときに切るか、エラーにするか）
 - [ ] `focus` の表示位置の調整で、ユーザーのスクロールをどこまで上書きしてよいか（毎回 `zz` 相当にするか、範囲が画面内にあれば動かさないか）
-- [ ] `servers.json` を複数の nvim が同時に書き換えたときの扱い（書き込みのたびに読み直して自分のエントリだけ更新する、で足りるか）
+- [x] `servers.json` を複数の nvim が同時に書き換えたときの扱い → nvim ごとに別ファイル（`servers/<pid>.json`）にして、競合が起きないようにした（[仕様](../spec/README.md)）

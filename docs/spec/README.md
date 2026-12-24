@@ -117,16 +117,22 @@ AI が起動中の Neovim を操作しながら、コードリーディングを
 
 接続先の nvim を見つけるための仕組み。Lua が書き、MCP が読む。
 
-- Lua（`registry`）：`VimEnter` / `DirChanged` / `FocusGained` のたびに、`stdpath("state")/read-with-ai/servers.json` を更新する。
+- Lua（`registry`）：nvim ごとに 1 ファイル、`stdpath("state")/read-with-ai/servers/<pid>.json` を書く。`VimEnter` / `UIEnter` / `FocusGained` / `DirChanged`（`:cd` と `'autochdir'` のときだけ）のたびに書き直し、`VimLeavePre` で消す。
   ```json
-  { "servers": [ { "socket": "...", "pid": 97394, "cwd": "/path/to/project", "updated_at": 1766150000 } ] }
+  { "socket": "...", "pid": 97394, "cwd": "/path/to/project", "updated_at": 1766150000 }
   ```
-  `VimLeavePre` で自分のエントリを消す。
-  - `updated_at`：そのエントリを**最後に書いた時刻**（Unix 時刻・秒）。フォーカスを得たときだけでなく、起動時と cwd の変更時にも更新される。「最近使われた nvim」の目安として使う。
+  - **自分のファイルだけを書き、消す。他の nvim のファイルは読まない**。そのため、複数の nvim が同時に書いても互いの登録を消し合わない。1 つのファイルにまとめると、読んで書き戻す間に他の nvim の更新を消してしまう（ロックがなければ防げない）ため、この形にした。
+  - 書くときは一時ファイル（`<pid>.json.tmp`）に書いてから `rename` する。読む側に書きかけのファイルが見えないように。
+  - ソケットがない nvim（`--listen ""` で起動した、`serverstop()` した）はファイルを消す。
+  - UI（TUI / GUI）が繋がっていない nvim（`--headless`、UI が繋がる前の `--embed`）も登録しない。ユーザーがコードを読んでいる nvim ではないため。最後の UI が離れたとき（`UILeave`）はファイルを消す。
+  - 異常終了した nvim のファイルは残る。Lua 側では掃除しない（MCP が pid の生存で無視する）。
+  - `cwd`：nvim 全体の cwd（`getcwd(-1, -1)`）。`:lcd` / `:tcd` では変わらない。
+  - `updated_at`：そのファイルを**最後に書いた時刻**（Unix 時刻・秒）。フォーカスを得たときだけでなく、起動時と cwd の変更時にも更新される。「最近使われた nvim」の目安として使う。
 - MCP：
   1. 環境変数 `READ_WITH_AI_SOCKET` があればそれを使う。
-  2. なければ、自分の cwd と一致する（または cwd がその下にある）エントリの中で、`updated_at` が最新のものを使う。
-  3. エントリの pid が生きていなければ無視する。今回見つかった `nvim.70312.0` のように、プロセスが消えてもソケットだけ残ることがあるため。
+  2. なければ、`servers/` の `*.json` をすべて読む。読めないファイル・形のおかしいファイルは、そのファイルだけを無視する。
+  3. pid が生きていないものは無視する。今回見つかった `nvim.70312.0` のように、プロセスが消えてもソケットだけ残ることがあるため。
+  4. 自分の cwd と一致する（または cwd がその下にある）もののうち、`updated_at` が最新のものを使う。
 
 ### プロセスの関係と、複数のエージェントから使う場合
 
