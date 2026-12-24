@@ -144,14 +144,15 @@ function M.start()
       M._guarded(M.register)
     end,
   })
-  -- When the last UI detaches, register() removes the file. Check on the next
-  -- tick so that the leaving UI is surely gone from nvim_list_uis().
+  -- Removes the file once the last UI has left. While another UI remains the
+  -- file is left as it is: leaving is not use, so updated_at must not move.
+  -- The leaving UI is already gone from nvim_list_uis() when UILeave fires.
   vim.api.nvim_create_autocmd("UILeave", {
     group = group,
     callback = function()
-      vim.schedule(function()
-        M._guarded(M.register)
-      end)
+      if not M._has_ui() then
+        M._guarded(M.unregister)
+      end
     end,
   })
   vim.api.nvim_create_autocmd("VimLeavePre", {

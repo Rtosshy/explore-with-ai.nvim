@@ -32,6 +32,34 @@ local function entry()
   return { socket = "/tmp/me.sock", pid = 1, cwd = "/me", updated_at = 1 }
 end
 
+-- Attaches a real UI to the child: a TUI client (nvim --remote-ui) in a pty,
+-- connected to the child's own socket. Waits until the UI is counted and
+-- returns its job id. NVIM="" lets the client attach although it is started
+-- from inside the Neovim it connects to.
+local function attach_ui()
+  return child.lua([[
+    local n = #vim.api.nvim_list_uis()
+    local job = vim.fn.jobstart(
+      { vim.v.progpath, "--clean", "--server", vim.v.servername, "--remote-ui" },
+      { pty = true, env = { NVIM = "" } }
+    )
+    assert(vim.wait(5000, function() return #vim.api.nvim_list_uis() == n + 1 end), "UI did not attach")
+    return job
+  ]])
+end
+
+-- Stops a UI client started by attach_ui and waits until it is gone.
+local function detach_ui(job)
+  child.lua(
+    [[
+    local n = #vim.api.nvim_list_uis()
+    vim.fn.jobstop(...)
+    assert(vim.wait(5000, function() return #vim.api.nvim_list_uis() == n - 1 end), "UI did not detach")
+  ]],
+    { job }
+  )
+end
+
 local T = MiniTest.new_set({
   hooks = {
     pre_case = function()
@@ -348,25 +376,6 @@ T["start()"]["does not register again on :lcd or :tcd"] = function()
   eq(own_file(), vim.NIL)
 end
 
-T["start()"]["registers on UIEnter"] = function()
-  -- e.g. started with --listen and a UI attached later
-  child.lua("registry.start()")
-  child.lua("vim.fn.delete(registry.path())")
-  child.lua([[vim.api.nvim_exec_autocmds("UIEnter", {})]])
-  eq(own_file().pid, child_pid())
-end
-
-T["start()"]["unregisters when the last UI leaves"] = function()
-  child.lua("registry.start()")
-  child.lua([[
-    _G.has_ui = false
-    vim.api.nvim_exec_autocmds("UILeave", {})
-    -- The check runs after the UI has detached (vim.schedule).
-    vim.wait(1000, function() return vim.uv.fs_stat(registry.path()) == nil end)
-  ]])
-  eq(own_file(), vim.NIL)
-end
-
 T["start()"]["registers again on FocusGained"] = function()
   child.lua("registry.start()")
   child.lua("vim.fn.delete(registry.path())")
@@ -400,6 +409,42 @@ T["start()"]["runs register through _guarded"] = function()
   local warnings = child.lua_get("_G.warnings")
   eq(#warnings, 1)
   eq(warnings[1][2], child.lua_get("vim.log.levels.WARN"))
+end
+
+-- with a real UI ----------------------------------------------------------
+
+-- These use real UIs instead of the _G.has_ui switch, so UIEnter, UILeave and
+-- nvim_list_uis() come from Neovim itself.
+T["with a real UI"] = MiniTest.new_set({
+  hooks = {
+    pre_case = function()
+      child.lua("registry._has_ui = real_has_ui")
+    end,
+  },
+})
+
+T["with a real UI"]["registers when a UI attaches"] = function()
+  -- e.g. nvim --listen started first, and a UI attached later
+  child.lua("registry.start()")
+  eq(own_file(), vim.NIL)
+  attach_ui()
+  eq(own_file().pid, child_pid())
+end
+
+T["with a real UI"]["removes the file when the last UI leaves"] = function()
+  child.lua("registry.start()")
+  detach_ui(attach_ui())
+  eq(own_file(), vim.NIL)
+end
+
+T["with a real UI"]["leaves the file as it is when another UI remains"] = function()
+  child.lua("registry.start()")
+  local first = attach_ui()
+  attach_ui()
+  -- An old updated_at shows whether the file is written again.
+  child.lua("registry._write(registry.path(), ...)", { entry() })
+  detach_ui(first)
+  eq(own_file(), entry())
 end
 
 return T
