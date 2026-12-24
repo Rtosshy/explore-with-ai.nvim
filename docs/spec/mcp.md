@@ -205,7 +205,7 @@ resolveSocket() -> socketPath
        （MCP は nvim の stdpath を知らないので、OS ごとの既定パスを計算する。
         例：macOS / Linux は $XDG_STATE_HOME/nvim か ~/.local/state/nvim）
     3. pid が生きているエントリだけに絞り、cwd が自分の cwd と一致する（または親である）もののうち、
-       last_focus が最新のものを返す
+       updated_at が最新のものを返す
     4. 見つからなければ NOT_CONNECTED
 
 connect() -> Client

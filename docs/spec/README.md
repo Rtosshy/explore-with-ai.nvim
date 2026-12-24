@@ -119,12 +119,13 @@ AI が起動中の Neovim を操作しながら、コードリーディングを
 
 - Lua（`registry`）：`VimEnter` / `DirChanged` / `FocusGained` のたびに、`stdpath("state")/read-with-ai/servers.json` を更新する。
   ```json
-  { "servers": [ { "socket": "...", "pid": 97394, "cwd": "/path/to/project", "last_focus": 1766150000 } ] }
+  { "servers": [ { "socket": "...", "pid": 97394, "cwd": "/path/to/project", "updated_at": 1766150000 } ] }
   ```
   `VimLeavePre` で自分のエントリを消す。
+  - `updated_at`：そのエントリを**最後に書いた時刻**（Unix 時刻・秒）。フォーカスを得たときだけでなく、起動時と cwd の変更時にも更新される。「最近使われた nvim」の目安として使う。
 - MCP：
   1. 環境変数 `READ_WITH_AI_SOCKET` があればそれを使う。
-  2. なければ、自分の cwd と一致する（または cwd がその下にある）エントリの中で、`last_focus` が最新のものを使う。
+  2. なければ、自分の cwd と一致する（または cwd がその下にある）エントリの中で、`updated_at` が最新のものを使う。
   3. エントリの pid が生きていなければ無視する。今回見つかった `nvim.70312.0` のように、プロセスが消えてもソケットだけ残ることがあるため。
 
 ### プロセスの関係と、複数のエージェントから使う場合
