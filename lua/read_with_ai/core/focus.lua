@@ -233,4 +233,201 @@ function M.clear()
   end
 end
 
+--- The line to put at the top of the window so that a range is centered. A range
+--- taller than the window starts at the top instead.
+---@package
+---@param first integer the first line of the range, 1-based
+---@param range_height integer screen rows the range takes
+---@param win_height integer screen rows of the window
+---@param rows_above fun(lnum: integer): integer screen rows from line `lnum` to the line before `first`
+---@return integer topline
+function M._topline(first, range_height, win_height, rows_above)
+  -- Negative when the range does not fit, so that no line goes above it.
+  local room = math.floor((win_height - range_height) / 2)
+  local top = first
+  while top > 1 and rows_above(top - 1) <= room do
+    top = top - 1
+  end
+  return top
+end
+
+--- Virtual lines shown right above line `lnum`: its own virt_lines_above and the
+--- virt_lines of the line before, which Neovim counts as filler above `lnum`.
+---@param win integer
+---@param lnum integer 1-based
+---@return integer
+local function fill_above(win, lnum)
+  return vim.api.nvim_win_text_height(win, { start_row = lnum - 1, end_row = lnum - 1 }).fill
+end
+
+--- Virtual lines shown right below line `lnum`.
+---@param win integer
+---@param lnum integer 1-based
+---@return integer
+local function fill_below(win, lnum)
+  if lnum < vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(win)) then
+    return fill_above(win, lnum + 1)
+  end
+  -- Those below the last line of the buffer count only without end_row.
+  return vim.api.nvim_win_text_height(win, { start_row = lnum - 1 }).fill - fill_above(win, lnum)
+end
+
+--- Screen rows that lines `first` to `last` take, with wrapping, folds and the
+--- virtual lines between them, but not those above `first` or below `last`.
+---@param win integer
+---@param first integer 1-based
+---@param last integer 1-based, inclusive
+---@param skipcol? integer cells of `first` scrolled off with 'smoothscroll'
+---@return integer
+local function text_rows(win, first, last, skipcol)
+  return vim.api.nvim_win_text_height(win, {
+    start_row = first - 1,
+    start_vcol = skipcol or 0, -- when given, leaves out the filler above `first`
+    end_row = last - 1,
+  }).all
+end
+
+--- Screen rows a range takes, including the virtual lines right above and below
+--- it: annotations of its first and last line are shown there.
+---@package
+---@param win integer
+---@param first integer 1-based
+---@param last integer 1-based, inclusive
+---@return integer
+function M._range_height(win, first, last)
+  return fill_above(win, first) + text_rows(win, first, last) + fill_below(win, last)
+end
+
+--- Opens the closed folds that hide lines of a range, one level at a time, so
+--- that no more is opened than needed. Works in the current window and does not
+--- move the cursor, unlike zv.
+---@package
+---@param first integer 1-based
+---@param last integer 1-based, inclusive
+function M._open_folds(first, last)
+  for lnum = first, last do
+    while vim.fn.foldclosed(lnum) ~= -1 do
+      vim.cmd(("%dfoldopen"):format(lnum))
+    end
+  end
+end
+
+--- The window height without the winbar, which nvim_win_get_height() counts.
+---@param win integer a window ID, not 0: getwininfo() does not take it
+---@return integer
+local function text_area_height(win)
+  return vim.fn.getwininfo(win)[1].height
+end
+
+--- Whether the start of line `lnum` is on screen or below it, not scrolled off
+--- the top. Works in the current window.
+---@param lnum integer 1-based
+---@return boolean
+local function start_not_above(lnum)
+  -- Makes Neovim scroll to the cursor now rather than at the next redraw.
+  -- line("w0") would do that for topline but not for skipcol.
+  vim.fn.wincol()
+  local view = vim.fn.winsaveview()
+  return view.topline < lnum or (view.topline == lnum and view.skipcol == 0)
+end
+
+--- Whether a range is fully on screen in the current window, with the virtual
+--- lines right above and below it.
+---@package
+---@param first integer 1-based
+---@param last integer 1-based, inclusive
+---@return boolean
+function M._is_visible(first, last)
+  if not start_not_above(first) then
+    return false
+  end
+  local win = vim.api.nvim_get_current_win()
+  local view = vim.fn.winsaveview()
+  if view.topline == first and view.topfill < fill_above(win, first) then
+    return false
+  end
+  -- Not line("w$"): it is the top line even when that is cut off at the bottom,
+  -- and says nothing about virtual lines.
+  local rows = view.topfill
+    + text_rows(win, view.topline, last, view.skipcol)
+    + fill_below(win, last)
+  return rows <= text_area_height(win)
+end
+
+--- The first non-blank of a line of the current buffer, or its start.
+---@package
+---@param lnum integer 1-based
+---@return integer[] cursor { line, col }: line 1-based, column 0-based
+function M._first_nonblank(lnum)
+  local text = vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, true)[1]
+  return { lnum, (text:find("%S") or 1) - 1 }
+end
+
+--- Brings a range into view in `win`. Neither the view nor the cursor moves when
+--- all of it is on screen already.
+---
+--- Neovim scrolls to keep the cursor on screen and 'scrolloff' lines around it,
+--- which can push part of the range out. Rather than predicting that, this tries
+--- cursor positions in order of preference and keeps the first that leaves the
+--- range (or, when it is too tall, its start) on screen.
+---@package
+---@param win integer
+---@param first integer 1-based
+---@param last integer 1-based, inclusive
+---@param word? integer[] the first highlighted symbol of the range, as _find_symbol returns it
+function M._show(win, first, last, word)
+  vim.api.nvim_win_call(win, function()
+    M._open_folds(first, last)
+    if M._is_visible(first, last) then
+      return
+    end
+    win = vim.api.nvim_get_current_win() -- in case it was 0
+    local win_height = text_area_height(win)
+    local range_height = M._range_height(win, first, last)
+    local fits = range_height <= win_height
+    local topline = M._topline(first, range_height, win_height, function(lnum)
+      return text_rows(win, lnum, first - 1)
+    end)
+    local topfill = fits and topline == first and fill_above(win, first) or 0
+
+    local function try(cursor)
+      -- The cursor first: Neovim would undo a scroll that leaves it off screen.
+      vim.api.nvim_win_set_cursor(win, cursor)
+      vim.fn.winrestview({ topline = topline, topfill = topfill, skipcol = 0 })
+      if fits then
+        return M._is_visible(first, last)
+      end
+      return start_not_above(first)
+    end
+
+    local start = M._first_nonblank(first)
+    if (word ~= nil and try({ word[1], word[2] })) or try(start) then
+      return
+    end
+    if fits then
+      -- The middle of the range is the middle of the window, as far from both
+      -- edges as 'scrolloff' can ask for. Found by screen rows, not by line
+      -- number: wrapping and virtual lines may all be on one side.
+      -- With uneven virtual lines and a huge 'scrolloff', no cursor position
+      -- may show the whole range. In that case, fall back to the range start.
+      local middle = first
+      while
+        middle < last
+        and fill_above(win, first) + text_rows(win, first, middle) < range_height / 2
+      do
+        middle = middle + 1
+      end
+      -- The line before is the closer one when the middle is a virtual line.
+      if
+        try(M._first_nonblank(middle))
+        or (middle > first and try(M._first_nonblank(middle - 1)))
+      then
+        return
+      end
+    end
+    -- Column 0, as the indent alone may be taller than the window.
+    try({ first, 0 })
+  end)
+end
+
 return M

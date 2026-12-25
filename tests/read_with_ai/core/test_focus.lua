@@ -344,4 +344,322 @@ T["clear()"]["does not load unloaded buffers"] = function()
   eq(loaded, false)
 end
 
+T["_topline()"] = MiniTest.new_set()
+
+-- _topline() with every line one row high.
+local function topline(first, range_height, win_height)
+  return child.lua(
+    [[
+    local first, range_height, win_height = ...
+    return focus._topline(first, range_height, win_height, function(l) return first - l end)
+  ]],
+    { first, range_height, win_height }
+  )
+end
+
+T["_topline()"]["centers a range that fits"] = function()
+  eq(topline(50, 4, 20), 42)
+end
+
+T["_topline()"]["starts at the range when it fills the window or more"] = function()
+  eq({ topline(50, 20, 20), topline(50, 21, 20), topline(50, 100, 20) }, { 50, 50, 50 })
+end
+
+T["_topline()"]["stops at the first line"] = function()
+  eq(topline(3, 1, 20), 1)
+end
+
+T["_topline()"]["counts lines that take several rows"] = function()
+  -- 3 rows per line above, 8 rows of room: two lines fit.
+  eq(child.lua_get([[focus._topline(50, 4, 20, function(l) return (50 - l) * 3 end)]]), 48)
+end
+
+-- Attaches `n` virtual lines to line `lnum`.
+local function add_virt_lines(lnum, n, above)
+  child.lua(
+    [[
+    local lnum, n, above = ...
+    local virt_lines = {}
+    for i = 1, n do virt_lines[i] = { { "note" } } end
+    vim.api.nvim_buf_set_extmark(0, vim.api.nvim_create_namespace("notes"), lnum - 1, 0,
+      { virt_lines = virt_lines, virt_lines_above = above })
+  ]],
+    { lnum, n, above }
+  )
+end
+
+T["_range_height()"] = MiniTest.new_set()
+
+T["_range_height()"]["counts wrapped lines"] = function()
+  child.o.columns = 80
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { ("x"):rep(200), "b" })
+  eq(child.lua_get("focus._range_height(0, 1, 2)"), 4)
+end
+
+T["_range_height()"]["counts virtual lines above and below the range"] = function()
+  fill_buffer(10)
+  add_virt_lines(4, 2, true)
+  add_virt_lines(5, 3, false)
+  eq(child.lua_get("focus._range_height(0, 4, 5)"), 7)
+end
+
+T["_range_height()"]["counts virtual lines below the last line of the buffer"] = function()
+  fill_buffer(10)
+  add_virt_lines(10, 3, false)
+  eq(child.lua_get("focus._range_height(0, 9, 10)"), 5)
+end
+
+T["_open_folds()"] = MiniTest.new_set()
+
+T["_open_folds()"]["opens nested folds over the range and no others"] = function()
+  fill_buffer(60)
+  child.cmd("set foldmethod=manual")
+  child.cmd("12,14fold | 10,20fold | 40,45fold")
+  child.api.nvim_win_set_cursor(0, { 2, 3 })
+  child.lua("focus._open_folds(13, 15)")
+  eq({ child.fn.foldclosed(13), child.fn.foldclosed(15), child.fn.foldclosed(42) }, { -1, -1, 40 })
+  eq(child.api.nvim_win_get_cursor(0), { 2, 3 })
+end
+
+T["_is_visible()"] = MiniTest.new_set()
+
+T["_is_visible()"]["needs the whole range on screen"] = function()
+  fill_buffer(100)
+  child.api.nvim_win_set_cursor(0, { 30, 0 })
+  child.fn.winrestview({ topline = 25 })
+  local bottom = child.fn.line("w$")
+  local function visible(first, last)
+    return child.lua_get("focus._is_visible(...)", { first, last })
+  end
+  eq({ visible(25, bottom), visible(24, 26), visible(30, bottom + 1) }, { true, false, false })
+end
+
+T["_is_visible()"]["is false when the start of the top line is scrolled off"] = function()
+  child.o.smoothscroll = true
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { ("x"):rep(400), "b", "c" })
+  child.api.nvim_win_set_cursor(0, { 2, 0 })
+  child.fn.winrestview({ topline = 1, skipcol = 80 })
+  eq(child.fn.winsaveview().skipcol > 0, true)
+  eq(child.lua_get("focus._is_visible(1, 2)"), false)
+  eq(child.lua_get("focus._is_visible(2, 3)"), true)
+end
+
+T["_is_visible()"]["is false for a line taller than the window"] = function()
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { ("x"):rep(80 * 40) })
+  eq(child.lua_get("focus._is_visible(1, 1)"), false)
+end
+
+T["_is_visible()"]["needs the virtual lines around the range on screen"] = function()
+  fill_buffer(100)
+  child.api.nvim_win_set_cursor(0, { 30, 0 })
+  child.fn.winrestview({ topline = 25 })
+  local bottom = child.fn.line("w$")
+  add_virt_lines(bottom, 2, false)
+  eq(child.lua_get("focus._is_visible(26, ...)", { bottom }), false)
+  eq(child.lua_get("focus._is_visible(26, ...)", { bottom - 1 }), true)
+  add_virt_lines(25, 2, true)
+  child.fn.winrestview({ topline = 25, topfill = 0 })
+  eq(child.lua_get("focus._is_visible(25, 26)"), false)
+  child.fn.winrestview({ topline = 25, topfill = 2 })
+  eq(child.lua_get("focus._is_visible(25, 26)"), true)
+end
+
+T["_first_nonblank()"] = MiniTest.new_set()
+
+T["_first_nonblank()"]["is the first non-blank, or column 0 of a blank line"] = function()
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { "\t  foo", "   ", "" })
+  eq(
+    child.lua_get("vim.tbl_map(focus._first_nonblank, { 1, 2, 3 })"),
+    { { 1, 3 }, { 2, 0 }, { 3, 0 } }
+  )
+end
+
+T["_show()"] = MiniTest.new_set()
+
+-- { topline, cursor line, cursor col } after a redraw, which is when Neovim
+-- would scroll back to a cursor left off screen.
+local function view()
+  child.cmd("redraw")
+  local cursor = child.api.nvim_win_get_cursor(0)
+  return { child.fn.line("w0"), cursor[1], cursor[2] }
+end
+
+T["_show()"]["moves nothing when the range is on screen"] = function()
+  fill_buffer(100)
+  child.api.nvim_win_set_cursor(0, { 3, 2 })
+  child.lua("focus._show(0, 5, 8, { 6, 0, 4 })")
+  eq(view(), { 1, 3, 2 })
+end
+
+T["_show()"]["centers a range that is off screen"] = function()
+  fill_buffer(100)
+  local height = child.api.nvim_win_get_height(0)
+  child.lua("focus._show(0, 50, 53, { 51, 0, 4 })")
+  eq(view(), { 50 - math.floor((height - 4) / 2), 51, 0 })
+end
+
+T["_show()"]["puts the start of a tall range at the top"] = function()
+  fill_buffer(200)
+  child.lua("focus._show(0, 50, 150, { 140, 0, 4 })")
+  eq(view(), { 50, 50, 0 })
+end
+
+T["_show()"]["makes room for virtual lines"] = function()
+  fill_buffer(100)
+  add_virt_lines(50, 6, false)
+  local height = child.api.nvim_win_get_height(0)
+  child.lua("focus._show(0, 50, 51)")
+  eq(view()[1], 50 - math.floor((height - 8) / 2))
+end
+
+T["_show()"]["scrolls a window that is not the current one"] = function()
+  fill_buffer(100)
+  child.lua([[
+    target = vim.api.nvim_get_current_win()
+    vim.cmd("split")
+    current = vim.api.nvim_get_current_win()
+    focus._show(target, 60, 60)
+    vim.cmd("redraw")
+  ]])
+  eq(child.lua_get("vim.api.nvim_get_current_win() == current"), true)
+  eq(child.lua_get("vim.fn.line('w0', current)"), 1)
+  eq(child.lua_get("vim.fn.line('w0', target) > 40"), true)
+end
+
+-- The window height, without a winbar.
+local function win_height()
+  return child.fn.getwininfo(child.api.nvim_get_current_win())[1].height
+end
+
+T["_show()"]["puts the cursor on a symbol that 'scrolloff' leaves room for"] = function()
+  fill_buffer(100)
+  child.o.scrolloff = 2
+  local last = 50 + win_height() - 3
+  child.lua("local last = ...; focus._show(0, 50, last, { last, 0, 4 })", { last })
+  local got = view()
+  eq(got[2], last)
+  eq(got[1] <= 50 and child.fn.line("w$") >= last, true)
+end
+
+T["_show()"]["shows all of a range that fits whatever 'scrolloff' is"] = function()
+  fill_buffer(200)
+  local last = 50 + win_height() - 2
+  for _, scrolloff in ipairs({ 5, 999 }) do
+    child.o.scrolloff = scrolloff
+    child.api.nvim_win_set_cursor(0, { 1, 0 })
+    child.lua("focus._show(0, 50, ...)", { last })
+    local got = view()
+    eq(got[1] <= 50 and child.fn.line("w$") >= last, true)
+    -- Showing it again finds it on screen and moves nothing.
+    child.lua("focus._show(0, 50, ...)", { last })
+    eq(view(), got)
+  end
+end
+
+T["_show()"]["keeps the cursor on a symbol at the end of the buffer"] = function()
+  fill_buffer(100)
+  child.o.scrolloff = 8
+  child.lua("focus._show(0, 91, 100, { 100, 0, 4 })")
+  eq(view()[2], 100)
+end
+
+T["_show()"]["shows virtual lines above the range at the top of the window"] = function()
+  fill_buffer(100)
+  add_virt_lines(1, 3, true)
+  child.api.nvim_win_set_cursor(0, { 90, 0 })
+  child.lua("focus._show(0, 1, 3)")
+  view()
+  eq(child.fn.winsaveview().topfill, 3)
+
+  -- A range that fills the window together with its virtual lines.
+  local note = win_height() - 2
+  add_virt_lines(50, note, true)
+  child.lua("focus._show(0, 50, 51)")
+  view()
+  eq({ child.fn.line("w0"), child.fn.winsaveview().topfill }, { 50, note })
+end
+
+T["_show()"]["keeps the start of a line taller than the window"] = function()
+  fill_buffer(100)
+  child.o.smoothscroll = true
+  child.api.nvim_buf_set_lines(0, 49, 50, false, { ("x"):rep(80 * 40) })
+  child.lua("focus._show(0, 50, 50, { 50, 3000, 3004 })")
+  eq(view(), { 50, 50, 0 })
+  eq(child.fn.winsaveview().skipcol, 0)
+end
+
+T["_show()"]["scrolls when opening a fold pushes the range off screen"] = function()
+  fill_buffer(100)
+  child.cmd("set foldmethod=manual | 5,60fold")
+  child.lua("focus._show(0, 55, 56)")
+  local got = view()
+  eq(got[2], 55)
+  eq(got[1] <= 55 and child.fn.line("w$") >= 56, true)
+end
+
+T["_show()"]["counts a closed fold above the range as one row"] = function()
+  fill_buffer(100)
+  child.cmd("set foldmethod=manual | 20,48fold")
+  child.api.nvim_win_set_cursor(0, { 100, 0 })
+  child.lua("focus._show(0, 50, 50)")
+  -- Above line 50: line 49, the fold, then lines 19, 18, ...
+  eq(view()[1], 20 - (math.floor((win_height() - 1) / 2) - 2))
+end
+
+T["_show()"]["leaves the buffer and the window options alone"] = function()
+  fill_buffer(100)
+  child.bo.modified = false
+  local state = [[{ vim.bo.modified, vim.fn.undotree().seq_last, vim.wo.scrolloff }]]
+  local before = child.lua_get(state)
+  child.lua("focus._show(0, 50, 53)")
+  eq(child.lua_get(state), before)
+end
+
+T["_show()"]["shows all of a range whose virtual lines are on one side"] = function()
+  -- The middle line by number is far from the middle of the window here.
+  -- Skip { 50, 999 } because no cursor position shows the whole range.
+  for _, pair in ipairs({ { 50, 8 }, { 58, 8 }, { 58, 999 } }) do
+    local at, scrolloff = pair[1], pair[2]
+    child.cmd("%bwipeout!")
+    fill_buffer(100)
+    child.o.scrolloff = scrolloff
+    add_virt_lines(at, win_height() - 12, false)
+    child.lua("focus._show(0, 50, 59)")
+    view()
+    eq({ at, scrolloff, child.lua_get("focus._is_visible(50, 59)") }, { at, scrolloff, true })
+  end
+end
+
+T["_show()"]["shows all of a range exactly as tall as the window"] = function()
+  fill_buffer(200)
+  child.o.winbar = "winbar"
+  child.cmd("redraw")
+  local last = 50 + win_height() - 1
+  for _, scrolloff in ipairs({ 0, 5, 999 }) do
+    child.o.scrolloff = scrolloff
+    child.api.nvim_win_set_cursor(0, { 1, 0 })
+    child.lua("focus._show(0, 50, ...)", { last })
+    view()
+    eq({ scrolloff, child.fn.line("w0"), child.fn.line("w$") }, { scrolloff, 50, last })
+  end
+end
+
+T["_show()"]["keeps the start of a line whose indent is taller than the window"] = function()
+  fill_buffer(100)
+  child.o.smoothscroll = true
+  child.api.nvim_buf_set_lines(0, 49, 50, false, { ("\t"):rep(400) .. "x" })
+  child.lua("focus._show(0, 50, 50)")
+  eq(view(), { 50, 50, 0 })
+  eq(child.fn.winsaveview().skipcol, 0)
+end
+
+T["_show()"]["only opens the fold when the range is then on screen"] = function()
+  fill_buffer(100)
+  child.cmd("set foldmethod=manual | 5,8fold")
+  child.api.nvim_win_set_cursor(0, { 2, 3 })
+  child.lua("focus._show(0, 6, 7)")
+  eq(view(), { 1, 2, 3 })
+  eq(child.fn.foldclosed(6), -1)
+end
+
 return T
