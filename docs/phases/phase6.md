@@ -43,10 +43,10 @@
 
 ## 完了条件
 
-- [ ] `claude plugin validate .` がエラーなしで通る
-- [ ] README の手順だけで、空の設定の nvim と Claude Code に入れられ、「このコードを案内して」で画面が動く
+- [x] `claude plugin validate .` がエラーなしで通る
+- [x] README の手順だけで、空の設定の nvim と Claude Code に入れられ、「このコードを案内して」で画面が動く
 - [ ] 普段の環境に入れた Claude Code から、起動中の nvim でファイルを開き、範囲にフォーカスを当てられる（Phase 1 の残り）
-- [ ] README の設定の例が、`setup()` の初期値と合っている
+- [x] README の設定の例が、`setup()` の初期値と合っている
 
 ## 未決事項
 
