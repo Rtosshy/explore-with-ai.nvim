@@ -36,6 +36,8 @@ local T = MiniTest.new_set({
 
 --- The text on screen, top to bottom, without trailing blanks and filler rows.
 local function screen()
+  -- The first redraw notices the change, and the new drawing is scheduled.
+  child.cmd("redraw")
   child.cmd("redraw")
   local rows = {}
   for _, cells in ipairs(child.get_screenshot().text) do
@@ -130,6 +132,7 @@ for name, params in pairs({
   ["NUL in text"] = { line = 1, text = "a\0b" },
   ["missing text"] = { line = 1 },
   ["unknown position"] = { line = 1, text = "x", position = "left" },
+  ["false as position"] = { line = 1, text = "x", position = false },
   ["focus that is not an object"] = { line = 1, text = "x", focus = "a" },
   ["focus without ranges"] = { line = 1, text = "x", focus = { a = 1 } },
   ["focus past the end"] = { line = 1, text = "x", focus = { ranges = { { start = 9 } } } },
@@ -317,6 +320,74 @@ T["annotations stay on their line when a shorter file is read again"] = function
   eq(screen(), { "a", "▍ second", "▍ third", "b" })
 end
 
+T["annotations that meet on one line keep the order they were added in"] = function()
+  call("annotate", { line = 3, text = "first" })
+  call("annotate", { line = 2, text = "second" })
+  child.api.nvim_buf_set_lines(0, 1, 2, false, {})
+  eq(screen(), { "one", "▍ first", "▍ second", "three", "four" })
+  child.cmd("undo")
+  eq(screen(), { "one", "  ▍ second", "  two", "▍ first", "three", "four" })
+end
+
+T["an annotation below a deleted last line stays visible"] = function()
+  call("annotate", { line = 4, text = "note", position = "below" })
+  child.api.nvim_buf_set_lines(0, 3, 4, false, {})
+  eq(screen(), { "one", "  two", "three", "▍ note" })
+end
+
+T["the text wraps again when a sign column appears"] = function()
+  child.o.signcolumn = "auto"
+  call("annotate", { line = 2, text = ("x"):rep(56) })
+  eq(#screen(), 5)
+  child.lua([[
+    a.nvim_buf_set_extmark(0, a.nvim_create_namespace("sign"), 0, 0, { sign_text = "E" })
+  ]])
+  eq(
+    screen(),
+    { "E one", "    ▍ " .. ("x"):rep(54), "    ▍ xx", "    two", "  three", "  four" }
+  )
+end
+
+for _, cursor in ipairs({ 1, 3 }) do
+  T["an annotation above line 1 is back with its buffer, cursor on " .. cursor] = function()
+    call("annotate", { line = 1, text = "note" })
+    child.api.nvim_win_set_cursor(0, { cursor, 0 })
+    child.cmd("hide enew")
+    child.cmd("buffer #")
+    eq(screen()[1], "▍ note")
+  end
+end
+
+T["the width follows the window that is left"] = function()
+  call("annotate", { line = 2, text = ("x"):rep(50) })
+  child.cmd("20vsplit")
+  child.lua([[
+    narrow = a.nvim_get_current_win()
+    a.nvim_win_call(state.win, function() vim.cmd("hide enew") end)
+  ]])
+  screen()
+  local rows = child.lua_get([[
+    #a.nvim_buf_get_extmarks(a.nvim_win_get_buf(narrow), annot.ns_view, 0, -1, { details = true })[1][4].virt_lines
+  ]])
+  eq(rows, 3)
+end
+
+T["an annotation added in a fold while hidden shows up later"] = function()
+  child.cmd("2,3fold")
+  child.lua("api.toggle_annotations()")
+  call("annotate", { line = 3, text = "note" })
+  child.lua("api.toggle_annotations()")
+  eq(screen(), { "one", "  two", "▍ note", "three", "four" })
+end
+
+for _, method in ipairs({ "clear", "clear_annotations" }) do
+  T[method .. " does not take false for an omitted scope"] = function()
+    call("annotate", { line = 1, text = "note" })
+    eq(call(method, { scope = false }).data, { arg = "scope" })
+    eq(call("get_location").annotations, 1)
+  end
+end
+
 T["get_location counts the annotations of all buffers"] = function()
   call("annotate", { line = 1, text = "a" })
   child.cmd("hide enew")
@@ -328,8 +399,6 @@ T["keymaps"] = MiniTest.new_set()
 
 T["keymaps"]["hide and clear by default"] = function()
   child.lua([[
-    vim.keymap.del("n", "<leader>ah")
-    vim.keymap.del("n", "<leader>ac")
     vim.g.mapleader = " "
     require("explore_with_ai").setup()
   ]])
@@ -340,15 +409,8 @@ T["keymaps"]["hide and clear by default"] = function()
   eq(call("get_location").annotations, 0)
 end
 
-local function setup_after_unmapping(lua)
-  child.lua([[
-    vim.keymap.del("n", "<leader>ah")
-    vim.keymap.del("n", "<leader>ac")
-  ]] .. lua)
-end
-
 T["keymaps"]["can be changed or turned off one by one"] = function()
-  setup_after_unmapping(
+  child.lua(
     [[require("explore_with_ai").setup({ keymaps = { toggle_annotations = "gA", clear = false } })]]
   )
   eq(child.fn.maparg("gA", "n") ~= "", true)
@@ -357,12 +419,20 @@ T["keymaps"]["can be changed or turned off one by one"] = function()
 end
 
 T["keymaps"]["can all be turned off"] = function()
-  setup_after_unmapping([[require("explore_with_ai").setup({ keymaps = false })]])
+  child.lua([[require("explore_with_ai").setup({ keymaps = false })]])
   eq(child.fn.maparg("<leader>ah", "n") .. child.fn.maparg("<leader>ac", "n"), "")
 end
 
+T["keymaps"]["of the user survive another setup"] = function()
+  child.lua([[
+    vim.keymap.set("n", "<leader>ah", "ihello")
+    require("explore_with_ai").setup({ keymaps = false })
+  ]])
+  eq(child.fn.maparg("<leader>ah", "n"), "ihello")
+end
+
 T["keymaps"]["do not replace a user's mapping unless asked to"] = function()
-  setup_after_unmapping([[
+  child.lua([[
     vim.keymap.set("n", "<leader>ah", "ihello")
     vim.keymap.set("n", "gC", "ihello")
     require("explore_with_ai").setup({ keymaps = { clear = "gC" } })

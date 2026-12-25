@@ -14,6 +14,15 @@ local function optional(value)
   return nil
 end
 
+-- Unlike `or`, this does not take false for an omitted argument.
+local function default(value, fallback)
+  value = optional(value)
+  if value == nil then
+    return fallback
+  end
+  return value
+end
+
 local function invalid(arg, reason)
   errors.raise("INVALID_ARGS", arg .. ": " .. reason, { arg = arg })
 end
@@ -408,12 +417,21 @@ function M.redraw_annotations(buf)
     items[buf] = {}
   end
   for each, list in pairs(items) do
-    if state.hidden then
+    if state.hidden or #list == 0 then
       annot.erase(each)
+      state.drawn[each] = nil
     else
-      annot.draw(each, list, state.win)
+      state.drawn[each] = annot.draw(each, list, state.win)
     end
   end
+end
+
+--- Called on every redraw, so it has to be fast.
+---@param buf integer
+---@return boolean
+function M.annotations_are_stale(buf)
+  local drawn = state.drawn[buf]
+  return drawn ~= nil and annot.is_stale(buf, drawn, state.win)
 end
 
 local function check_text(text)
@@ -453,7 +471,7 @@ end
 function M.annotate(params)
   local line = integer("line", params.line)
   local text = check_text(params.text)
-  local above_or_below = optional(params.position) or "above"
+  local above_or_below = default(params.position, "above")
   if above_or_below ~= "above" and above_or_below ~= "below" then
     invalid("position", 'expected "above" or "below"')
   end
@@ -472,9 +490,7 @@ function M.annotate(params)
   state.annotations[id] =
     { buf = buf, extmark_id = annot.track(buf, line), text = text, position = above_or_below }
   state.win = win
-  if not state.hidden then
-    annot.open_folds(win, line)
-  end
+  annot.open_folds(win, line)
   M.redraw_annotations(buf)
   -- After drawing, so that the annotation's height counts for the view.
   if ranges then
@@ -528,7 +544,7 @@ function M.list_annotations(params)
 end
 
 local function check_scope(scope, allowed)
-  scope = optional(scope) or "all"
+  scope = default(scope, "all")
   if not vim.list_contains(allowed, scope) then
     invalid("scope", "expected one of " .. table.concat(allowed, ", "))
   end

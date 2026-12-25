@@ -182,7 +182,9 @@ lua/explore_with_ai/
 - **`focus` を一緒に渡したとき**：先に `focus` の引数と `symbol` を確かめ、間違っていれば何も変えずにエラーを返す。その後、解説を描いてから `focus` を当てる（解説の高さも含めて画面に収めるため）。
 - **`focus` がないとき**：スクロールもカーソルも動かさない。ただし対象の行が閉じた fold の中なら、その部分だけ開く。
 - **幅**：`state.win` がそのバッファを表示していればその幅、していなければ、そのバッファを表示している最初のウィンドウの幅を使う。どこにも表示されていなければ、次に表示されたとき（`BufWinEnter`）に描く。
-- **描き直し**：`WinResized` / `VimResized` / `BufWinEnter` の autocmd で行う。登録は `setup()`。
+- **描き直し**：画面の更新のたびに（decoration provider の `on_end`）、最後に描いたときの `changedtick` と本文の幅（`textoff` を引いたもの）を比べ、違えば `vim.schedule` で描き直す。登録は `setup()`。
+  - ウィンドウの幅だけでなく、LSP などの sign 列や行番号の列が後から現れたとき、行の削除で 2 つの解説が同じ行に集まったときも、これで直る（どれも `WinResized` では分からない）。
+  - `BufWinEnter` でも描き直す（そのあとに nvim が `topfill` を 0 に戻すので、やはり `vim.schedule` で遅らせる）。
 
 ### 解説の管理
 
