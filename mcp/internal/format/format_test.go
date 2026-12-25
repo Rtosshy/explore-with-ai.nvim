@@ -92,6 +92,10 @@ func TestNextHint(t *testing.T) {
 		{"nvim_step_in", "nvim_step_out"},
 		{"nvim_step_out", "nvim_focus"},
 		{"nvim_references", "nvim_open"},
+		{"nvim_expand", "nvim_view_rows"},
+		{"nvim_collapse", "nvim_view_rows"},
+		{"nvim_view_rows", "nvim_collapse"},
+		{"nvim_close_view", "nvim_focus"},
 		{"nvim_annotation_update", "nvim_annotation_list"},
 		{"nvim_annotation_remove", "nvim_where"},
 		{"nvim_annotation_list", "nvim_annotation_update"},
@@ -119,6 +123,8 @@ func TestHintsOnlyNameAvailableTools(t *testing.T) {
 		NextHint("nvim_annotate"), NextHint("nvim_annotation_list"), NextHint("nvim_annotation_update"),
 		NextHint("nvim_annotation_remove"), NextHint("nvim_clear"),
 		NextHint("nvim_step_in"), NextHint("nvim_step_out"), NextHint("nvim_references"),
+		NextHint("nvim_expand"), NextHint("nvim_collapse"), NextHint("nvim_view_rows"), NextHint("nvim_close_view"),
+		Error("NO_VIEW", ""), Error("VIEW_OPEN", ""), Error("VIEW_STALE", ""), Error("NOT_EXPANDABLE", ""),
 		Error("NO_LSP", ""), Error("NO_DEFINITION", ""), Error("AMBIGUOUS", ""), Error("STACK_EMPTY", ""), Error("LSP_TIMEOUT", ""),
 		Error("NOT_CONNECTED", ""), Error("PROTOCOL_MISMATCH", ""), Error("INVALID_ARGS", ""),
 		Error("FILE_NOT_FOUND", ""), Error("SYMBOL_NOT_FOUND", ""),
@@ -127,7 +133,8 @@ func TestHintsOnlyNameAvailableTools(t *testing.T) {
 			switch tool {
 			case "nvim_where", "nvim_read", "nvim_open", "nvim_focus",
 				"nvim_annotate", "nvim_annotation_list", "nvim_annotation_update", "nvim_annotation_remove", "nvim_clear",
-				"nvim_step_in", "nvim_step_out", "nvim_references":
+				"nvim_step_in", "nvim_step_out", "nvim_references",
+				"nvim_expand", "nvim_collapse", "nvim_view_rows", "nvim_close_view":
 			default:
 				t.Errorf("unexpected tool %q in %q", tool, hint)
 			}
