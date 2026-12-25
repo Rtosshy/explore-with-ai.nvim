@@ -49,7 +49,7 @@ mcp/
     ├── server/            # ツールの登録（TOOLS の表）、handleTool
     ├── nvimconn/          # resolveSocket / connect / dispatch（再接続を含む）
     ├── registry/          # servers/*.json の読み込み、pid の生存確認
-    └── format/            # formatCode / formatError / formatViewTree / nextHint
+    └── format/            # Code / Location / Error / ViewTree / NextHint
 ```
 
 - Lua のプラグインと同じリポジトリに置くが、`go.mod` は `mcp/` の下に分ける（プラグインを使うだけの人が Go のモジュールを意識しなくて済むように）。
@@ -240,7 +240,8 @@ handleTool(name, args) -> CallToolResult
     return { content: [text(spec.format(result))], structuredContent: result }
 
 // --- 整形 ---
-formatCode(file, startLine, lines) -> "295│func Fprintln(...)\n296│..."
+（Go では format.Code / Location.String / format.Error / format.NextHint。以下は擬似コードでの名前）
+formatCode(startLine, lines) -> "295│func Fprintln(...)\n296│..."   // 番号は、いちばん長い番号に合わせて右にそろえる
 formatLocation(loc) -> "fmt/print.go:295 func Fprintln"
 formatViewTree(rows) -> 深さ付きツリー
 formatError(err) -> "[NO_LSP] no LSP client for main.go\nhint: use nvim_read and nvim_open instead"
