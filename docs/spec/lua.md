@@ -34,7 +34,7 @@ lua/read_with_ai/
 ### `open(file, line?, col?)`
 1. `nvim_win_call(state.win, function() vim.cmd.edit(file) end)` で開く。
 2. `nvim_win_set_cursor(state.win, {line, col})` で位置を合わせる。
-3. `focus(line, line)` を呼ぶ。
+3. `focus({ { start = line } })` を呼ぶ。
 4. 戻り値：`{ file, line, col, symbol = 関数名 }`（関数名は treesitter で囲んでいるノードから取る）
 
 ### `step_in(symbol?, line?)`
@@ -57,21 +57,43 @@ lua/read_with_ai/
 ### `references(symbol?)`
 - `textDocument/references` を同期で取得し、`{file, line, text}[]` を返す。移動はしない。
 
-### `focus(start, end, word?, opts?)`
-1. `read_with_ai_focus` 名前空間をクリアする。
-2. 範囲の各行に `line_hl_group = "ReadWithAiFocusLine"` を付ける。
-3. `word` があれば範囲内を検索し、最初に見つかった位置に `hl_group = "ReadWithAiFocusWord"` を付けて、カーソルもそこへ移す。
-4. `opts.mode` に応じて、範囲の外側を処理する（下の「範囲外の扱い」を参照）。
-5. 表示位置を合わせる：範囲が画面に収まるなら中央に、収まらなければ `start` が画面の上になるように `topline` を設定する。
-   - **このとき、仮想行（解説）の高さも含めて計算する**。`nvim_win_text_height(win, {start_row, end_row})` を使えば、仮想行を含んだ画面上の行数が取れる。
-6. `priority` は treesitter のハイライト（100）より高く（例：200）する。
+### `focus(ranges, opts?)`
+
+`ranges` は `{ start, end?, symbol?, occurrence? }` のリスト（1 始まり、`end` を省略すると `start` と同じ行）。最初の範囲を「主役」として扱う。
+
+**api と core の分担**：引数のチェック（行番号がバッファの中か、`start <= end` か）と、エラーコード（`INVALID_ARGS` / `SYMBOL_NOT_FOUND`）を作るのは `api`。`core/focus.lua` は正しい値が来る前提で描き、状態を持たない。`state.current` を書くのは `api`。
+
+1. **単語を探す**（何か描く前に全部探す）。範囲ごとに、範囲の中の行から `symbol` を探す。
+   - 文字列としてそのまま探す（正規表現にしない）。大文字と小文字は区別する。
+   - 単語の境界は、`symbol` の端が識別子の文字のときだけ確かめる（`err` は `error` に当たらない。`->` はそのまま探せる）。識別子の文字は `[%w_]` と 0x80 以上のバイト（多バイト文字）。`iskeyword` はバッファごとに違うので使わない。
+   - `occurrence` を省略すると、範囲の中で見つかったものを全部強調する。`occurrence = n` なら上から n 番目だけ。
+   - 行をまたぐ `symbol` には対応しない。
+   - **1 つでも見つからなければ（`occurrence` が見つかった数より大きい場合も）、何も描かずに失敗を返す**。`api` は `SYMBOL_NOT_FOUND` にし、見つかった数を `data` に入れる。
+2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`read_with_ai_focus` と `read_with_ai_dim` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。
+3. **ハイライトグループを定義する**（`define_highlights()`、`default = true`）。`setup()` を通らずに呼ばれても色が付くようにするため、毎回呼ぶ。
+4. **行を描く**：重なっている範囲は 1 つにまとめ、範囲ごとに `end_row` 付きの extmark を 1 個置き、`line_hl_group = "ReadWithAiFocusLine"` を付ける。
+5. **単語を描く**：見つかった位置に `hl_group = "ReadWithAiFocusWord"` を付ける。
+6. **範囲の外**：`opts.mode` に応じて処理する（下の「範囲外の扱い」を参照）。範囲と範囲の間の行も「範囲の外」として扱う。
+7. **表示位置とカーソル**：最初の範囲だけを見て決める。
+   - 最初の範囲が閉じた fold の中にあれば、`zv` でその部分だけ開く。
+   - 最初の範囲が**全部**画面に見えていれば、スクロールもカーソルも動かさない。
+   - 見えていなければ、カーソルを移してからスクロールする。nvim はカーソルを画面の外に置けない（`winrestview({ topline })` だけを変えても、redraw のときにカーソルが見える位置へ戻される）ため。
+     - カーソルの行き先：最初の範囲に強調した単語があれば、その最初の位置。なければ範囲の先頭の行の、最初の空白でない文字。
+     - スクロール：範囲が画面に収まるなら範囲の中央を画面の中央に、収まらなければ `start` が画面の上になるように `topline` を設定する。
+     - `scrolloff` があると、`start` を画面の一番上にしても nvim がその分だけ上へ戻す。範囲の上に数行の文脈が見える動きとして受け入れる（ウィンドウのオプションは変えない）。
+   - **高さは仮想行（解説）と折り返しも含めて計算する**。`nvim_win_text_height(win, {start_row, end_row})` を使えば、仮想行を含んだ画面上の行数が取れる。
+8. `priority`：`ReadWithAiDim` と `ReadWithAiFocusLine` は treesitter のハイライト（100）より高い 200、`ReadWithAiFocusWord` はそれより高い 210。
+9. `vim.cmd.redraw()` する。
+10. 戻り値：描いた範囲と、強調した単語の位置（`{ ranges = { { start, end, words = { { line, col, end_col } } } } }`）。`state.current` と、あとで印（#76）にするときに使う。
+
+**同じバッファを開いている別のウィンドウ**：extmark はバッファに付くので、そちらにもハイライトと dim が出る。ウィンドウを限定する `nvim__ns_set` は実験的な API なので、いまは使わない。
 
 ### 範囲外の扱い：`opts.mode = "none" | "dim"`
 
 | モード | 実装 | 長所 | 短所 |
 |---|---|---|---|
 | `none` | 何もしない | 邪魔にならない | フォーカス範囲がやや目立ちにくい |
-| `dim`（デフォルト案） | `read_with_ai_dim` 名前空間で、範囲外の全行に `hl_group = "ReadWithAiDim"`（`Comment` 系の淡い色）と `hl_eol = true` を付ける。`priority` は treesitter より高くする | ユーザーの fold 設定に一切触らない。スクロールすれば周りも読める | 範囲外も画面を占める |
+| `dim`（既定） | `read_with_ai_dim` 名前空間で、範囲の外（先頭から最初の範囲の前まで、範囲と範囲の間、最後の範囲の後から末尾まで）に、隙間ごとに 1 個の extmark を置き、`hl_group = "ReadWithAiDim"`（`Comment` にリンク）と `hl_eol = true` を付ける。`priority` は treesitter より高くする | ユーザーの fold 設定に一切触らない。スクロールすれば周りも読める | 範囲外も画面を占める |
 
 ### 【保留】折りたたみ（fold）
 
@@ -145,13 +167,13 @@ view = {
 
 | グループ | 用途 | 初期値の案 |
 |---|---|---|
-| `ReadWithAiFocusLine` | フォーカス範囲の行 | `bg` を少しだけ明るくする |
-| `ReadWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字 |
+| `ReadWithAiFocusLine` | フォーカス範囲の行の背景 | `Normal` の `bg` を少しだけ明るく（ライトテーマなら暗く）した色を計算する。`CursorLine` と同じ色にならないようにずらす。termguicolors が切れている、または `Normal` に `bg` がない（透過の端末など）ときは `CursorLine` にリンク |
+| `ReadWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字（cterm の色も付ける） |
 | `ReadWithAiDim` | 範囲外を暗くする | `Comment` にリンク |
 | `ReadWithAiAnnotation` | 解説 | 緑系のイタリック |
 | `ReadWithAiAnnotationSign` | 解説の先頭の目印 | `DiagnosticInfo` にリンク |
 
-カラースキームを切り替えても消えないように、`ColorScheme` の autocmd で定義し直す。
+カラースキームを切り替えても消えないように、`ColorScheme` の autocmd で定義し直す（`ReadWithAiFocusLine` の色もここで計算し直す）。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
 
 ## 状態（`state.lua`）
 
@@ -159,7 +181,7 @@ view = {
 state = {
   win = nil,             -- AI が操作するウィンドウ
   stack = {},            -- step_in の履歴: { file, line, col, range }
-  current = nil,         -- 現在のフォーカス: { buf, range, word }
+  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } } }
   annotations = {},      -- id -> { buf, extmark_id, text, position }
 }
 ```

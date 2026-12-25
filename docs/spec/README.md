@@ -168,7 +168,7 @@ proj2:  nvim ◀──── MCP ── Claude Code
 | `nvim_references` | `api.references` | 参照一覧（移動しない） |
 | `nvim_where` | `api.get_location` | 現在地。ユーザーが自分で移動した場所も分かる |
 | `nvim_read` | `api.read_range` | 表示を変えずにコードを読む |
-| `nvim_focus` | `api.focus` | 範囲と単語をハイライトする |
+| `nvim_focus` | `api.focus` | 範囲（複数）と単語をハイライトする |
 | `nvim_annotate` | `api.annotate` | 解説を差し込む（`focus` も一緒に指定できる） |
 | `nvim_annotation_update` / `_remove` / `_list` | `api.update_annotation` ほか | 解説の管理 |
 | `nvim_clear` | `api.clear` | フォーカスと解説をすべて消す |
@@ -212,17 +212,20 @@ LSP を使ってジャンプし、**移動履歴をスタックで持つ**（ス
 
 ### 2. フォーカスの可視化
 
-AI が「いま説明している場所」を常に 1 か所ハイライトする。
+AI が「いま説明している場所」をハイライトする。目立たせる場所は複数あってよい（例：変数を定義した行と、それを使っている行）。
 
 | API | 内容 |
 |---|---|
-| `focus(start, end, word?)` | 行範囲を背景色で、`word` を強調色で表示する。カーソルを移動し、画面中央に寄せる（`zz`） |
+| `focus(ranges, opts?)` | 行範囲（複数）を背景色で、範囲ごとの `symbol` を強調色で表示する。範囲の外は暗くする（`opts.mode = "dim"`、既定） |
 | `clear_focus()` | フォーカスのハイライトを消す |
 
-- extmark（名前空間 `read_with_ai_focus`）で描画するので、バッファは変更しない。
-- フォーカスは常に 1 つだけ。新しく `focus` したら前のものは消す。
+- `ranges` は `{ start, end?, symbol?, occurrence? }` のリスト。最初の範囲を「主役」として、スクロールとカーソルの基準にする。
+- extmark（名前空間 `read_with_ai_focus` / `read_with_ai_dim`）で描画するので、バッファは変更しない。
+- **寿命**：`focus` を呼ぶたびに、前のハイライトは全部消えて置き換わる。足していく使い方はしない（あとまで残したいものは、解説や印 #76 に任せる）。
+- **スクロール**：最初の範囲が全部見えていれば動かさない。見えていなければ、最初の範囲を画面の中央に、収まらなければ範囲の先頭を画面の上にする。
+- **カーソル**：スクロールするときだけ動かす（nvim はカーソルを画面の外に置けないため）。スクロールしないときは、ユーザーのカーソルに触れない。
 - `step_in` / `open` のあとは、自動的にジャンプ先へ `focus` する。
-- ハイライトグループ `ReadWithAiFocusLine` / `ReadWithAiFocusWord` はユーザーが上書きできる。
+- ハイライトグループ `ReadWithAiFocusLine` / `ReadWithAiFocusWord` / `ReadWithAiDim` はユーザーが上書きできる。
 - ターミナルにフォーカスがないとカーソルが見えないため、カーソルではなくハイライトで場所を示すことを前提にする。
 
 ### 3. 解説の差し込み（仮想行）

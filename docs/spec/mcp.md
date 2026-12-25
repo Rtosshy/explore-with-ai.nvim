@@ -107,7 +107,7 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 - 結果の例
   ```
   print.go:307 (func Println) — cursor on "Fprintln"
-  focus: 306-308 / annotations: 1 / step depth: 0 / view: none
+  focus: 306-308, 320 / annotations: 1 / step depth: 0 / view: none
   ```
 
 ### `nvim_read` — 表示を変えずに読む
@@ -128,17 +128,20 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 ### `nvim_focus` — 説明する場所を示す
 
 ```json
-{ "start": "integer", "end": "integer?", "symbol": "string?", "occurrence": "integer?", "dim": "boolean?" }
+{ "ranges": [{ "start": "integer", "end": "integer?", "symbol": "string?", "occurrence": "integer?" }], "dim": "boolean?" }
 ```
+- 目立たせる場所を複数渡せる（例：変数を定義した行と、それを使っている行）。呼ぶたびに前のハイライトは全部置き換わる。
 - `end` を省略すると `start` と同じ行。`dim` の既定値は `true`。
+- `symbol` は、その範囲の中で強調する語。`occurrence` を省略すると範囲の中の全部、`n` なら上から n 番目だけを強調する。見つからなければ `SYMBOL_NOT_FOUND`（何も描かない）。
+- 画面は **最初の範囲** に合わせる。最初の範囲が全部見えていれば、スクロールもカーソルも動かさない。
 - dispatch：`focus`
 
 ### `nvim_annotate` — 解説を差し込む
 
 ```json
-{ "line": "integer", "text": "string", "position": "above | below ?", "focus": { "start": "integer", "end": "integer", "symbol": "string?" } }
+{ "line": "integer", "text": "string", "position": "above | below ?", "focus": { "ranges": [{ "start": "integer", "end": "integer?", "symbol": "string?", "occurrence": "integer?" }], "dim": "boolean?" } }
 ```
-- `focus` を渡すと、フォーカスも同時に当てる（1 回の RPC で済ませる）。
+- `focus` を渡すと、フォーカスも同時に当てる（1 回の RPC で済ませる）。形は `nvim_focus` の引数と同じ。
 - `text` は Markdown ではなくプレーンテキスト。改行で複数行にできる。
 - dispatch：`annotate`
 - 結果：`annotation 3 added above print.go:306`（id は `nvim_annotation_update` / `_remove` で使う）
