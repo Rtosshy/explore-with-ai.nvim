@@ -1,14 +1,12 @@
 --- Highlights the ranges the AI is talking about: a background on their lines,
 --- and a stronger highlight on chosen symbols.
---- Holds no state; see docs/spec/lua.md (focus).
 ---@class explore_with_ai.core.focus
 ---@field ns integer the namespace of the visible highlights
 local M = {}
 
 M.ns = vim.api.nvim_create_namespace("explore_with_ai_focus")
 
--- Merged highlights cannot track individual ranges. Their indices are stable IDs.
-local range_ns = vim.api.nvim_create_namespace("explore_with_ai_focus_ranges")
+local state = require("explore_with_ai.state")
 
 -- Above treesitter's highlights (100); the symbol above the line background.
 local PRIORITY_LINE = 200
@@ -128,9 +126,11 @@ end
 ---@package
 ---@param buf integer
 ---@param merged integer[][] { start, end } pairs, 1-based, end inclusive, not overlapping
+---@return integer[] ids
 function M._draw_lines(buf, merged)
-  for _, r in ipairs(merged) do
-    vim.api.nvim_buf_set_extmark(buf, M.ns, r[1] - 1, 0, {
+  local ids = {}
+  for i, r in ipairs(merged) do
+    ids[i] = vim.api.nvim_buf_set_extmark(buf, M.ns, r[1] - 1, 0, {
       end_row = r[2],
       end_col = 0,
       hl_group = "ExploreWithAiFocusLine",
@@ -138,6 +138,7 @@ function M._draw_lines(buf, merged)
       priority = PRIORITY_LINE,
     })
   end
+  return ids
 end
 
 --- Puts the symbol highlight on each match.
@@ -232,10 +233,10 @@ end
 --- Removes the focus highlights from every loaded buffer. Going through all of
 --- them means nobody has to remember where the last focus was drawn.
 function M.clear()
+  state.current = nil
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(buf) then
       vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
-      vim.api.nvim_buf_clear_namespace(buf, range_ns, 0, -1)
     end
   end
 end
@@ -503,19 +504,96 @@ end
 ---@field symbol string
 ---@field found integer
 
+local function clamp(r, total)
+  r.start = math.min(r.start, total)
+  r["end"] = math.max(r.start, math.min(r["end"], total))
+end
+
 ---@param buf integer
 ---@param index integer
 ---@return {start: integer, end: integer}?
 function M.range_at(buf, index)
-  local mark = vim.api.nvim_buf_get_extmark_by_id(buf, range_ns, index, { details = true })
-  if not mark[1] then
-    return nil
+  local current = state.current
+  if buf == 0 then
+    buf = vim.api.nvim_get_current_buf()
   end
-  -- A deleted range collapses to the nearest surviving line, even at EOF.
-  local total = vim.api.nvim_buf_line_count(buf)
-  local first = math.min(mark[1] + 1, total)
-  local last = mark[3].end_row + (mark[3].end_col > 0 and 1 or 0)
-  return { start = first, ["end"] = math.max(first, math.min(last, total)) }
+  local r = current and current.buf == buf and current.ranges[index]
+  if r and vim.api.nvim_buf_is_loaded(buf) then
+    clamp(r, vim.api.nvim_buf_line_count(buf))
+    return { start = r.start, ["end"] = r["end"] }
+  end
+end
+
+local function draw(current)
+  local spans = {}
+  local total = vim.api.nvim_buf_line_count(current.buf)
+  for i, r in ipairs(current.ranges) do
+    clamp(r, total)
+    spans[i] = { r.start, r["end"] }
+  end
+  for _, id in ipairs(current.lines) do
+    vim.api.nvim_buf_del_extmark(current.buf, M.ns, id)
+  end
+  current.lines = M._draw_lines(current.buf, M._merge_ranges(spans))
+end
+
+-- Map the inclusive endpoints separately. Insertions at either edge stay outside.
+local function update(current, first, old, new)
+  local total = vim.api.nvim_buf_line_count(current.buf)
+  for _, r in ipairs(current.ranges) do
+    if r.start > old then
+      r.start = r.start + new - old
+    elseif r.start > first then
+      r.start = math.min(r.start, math.max(first + 1, new))
+    end
+    if r["end"] > first and r["end"] >= old then
+      r["end"] = r["end"] + new - old
+    elseif r["end"] > first then
+      r["end"] = math.min(r["end"], new)
+    end
+    clamp(r, total)
+  end
+end
+
+local function attach(buf)
+  if state.focus_attached[buf] then
+    return
+  end
+  local function changed(_, _, _, first, old, new)
+    local current = state.current
+    if not current or current.buf ~= buf then
+      -- Lua callbacks detach by returning true on the next event.
+      state.focus_attached[buf] = nil
+      return true
+    end
+    if first then
+      update(current, first, old, new)
+    end
+    if current.pending then
+      return
+    end
+    current.pending = true
+    vim.schedule(function()
+      current.pending = nil
+      if state.current ~= current then
+        return
+      end
+      if not vim.api.nvim_buf_is_loaded(buf) then
+        state.current = nil
+        return
+      end
+      attach(buf)
+      draw(current)
+    end)
+  end
+  state.focus_attached[buf] = vim.api.nvim_buf_attach(buf, false, {
+    on_lines = changed,
+    on_reload = changed,
+    on_detach = function()
+      state.focus_attached[buf] = nil
+      changed()
+    end,
+  })
 end
 
 --- Finds the symbols of the ranges without changing anything.
@@ -553,20 +631,13 @@ function M.apply(win, ranges)
   if applied == nil then
     return nil, miss
   end
-  local spans = {}
-  for i, r in ipairs(applied) do
-    spans[i] = { r.start, r["end"] }
-  end
-
   M.clear()
   M.define_highlights()
-  M._draw_lines(buf, M._merge_ranges(spans))
-  for i, r in ipairs(applied) do
-    vim.api.nvim_buf_set_extmark(buf, range_ns, r.start - 1, 0, {
-      id = i,
-      end_row = r["end"],
-      end_col = 0,
-    })
+  local current = { buf = buf, ranges = vim.deepcopy(applied), lines = {} }
+  state.current = current
+  attach(buf)
+  draw(current)
+  for _, r in ipairs(applied) do
     M._draw_words(buf, r.words)
   end
   local first = applied[1]

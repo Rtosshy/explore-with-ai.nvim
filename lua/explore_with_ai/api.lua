@@ -108,14 +108,65 @@ local function filename(buf)
   return display(nvim.nvim_buf_get_name(buf))
 end
 
+-- Neovim keeps surrogates and a partial final character in UTF-8 files.
+-- Both need replacing before the text crosses RPC.
+local function utf8_sequence(text, i)
+  local lead, second = text:byte(i, i + 1)
+  if lead < 0xC2 or lead > 0xF4 then
+    return i, false
+  end
+  local last = i + (lead < 0xE0 and 1 or lead < 0xF0 and 2 or 3)
+  for j = i + 1, last do
+    local byte = text:byte(j)
+    if not byte then
+      return #text, false, true
+    end
+    if byte < 0x80 or byte > 0xBF then
+      return j - 1, false
+    end
+  end
+  if lead == 0xED and second >= 0xA0 then
+    return last, false, true
+  end
+  local invalid = (lead == 0xE0 and second < 0xA0)
+    or (lead == 0xF0 and second < 0x90)
+    or (lead == 0xF4 and second >= 0x90)
+  return last, not invalid
+end
+
+local function utf8_text(text, detecting)
+  local i = text:find("[\128-\255]")
+  local parts, start = {}, 1
+  while i do
+    local last, valid, tolerated = utf8_sequence(text, i)
+    if not valid then
+      if detecting and not tolerated then
+        return nil
+      end
+      -- On reading, Neovim turns each byte of a cut-off last character into "?".
+      local surrogate = text:byte(i) == 0xED and last == i + 2
+      local cut_off = detecting and last == #text and not surrogate
+      parts[#parts + 1] = text:sub(start, i - 1) .. (cut_off and ("?"):rep(last - i + 1) or "�")
+      start = last + 1
+    end
+    i = text:find("[\128-\255]", last + 1)
+  end
+  if start == 1 then
+    return text
+  end
+  parts[#parts + 1] = text:sub(start)
+  return table.concat(parts)
+end
+
 local function position(win)
   local buf = nvim.nvim_win_get_buf(win)
   local cursor = nvim.nvim_win_get_cursor(win)
+  local symbol = nav.enclosing_function(buf, cursor[1], cursor[2])
   return {
     file = filename(buf),
     line = cursor[1],
     col = cursor[2] + 1,
-    symbol = nav.enclosing_function(buf, cursor[1], cursor[2]),
+    symbol = symbol and utf8_text(symbol),
   }
 end
 
@@ -162,7 +213,7 @@ function M.get_location(params)
     -- expand() raises E348 on an empty line.
     local ok, word = pcall(vim.fn.expand, "<cword>")
     if ok and word ~= "" then
-      return word
+      return utf8_text(word)
     end
   end)
   result.focus = current_focus()
@@ -179,35 +230,6 @@ local function check_file(path)
   end
 end
 
--- UTF-8 to UTF-8 is a no-op in iconv, even for invalid input.
-local function valid_utf8(text)
-  local i = text:find("[\128-\255]")
-  while i do
-    local lead, second = text:byte(i, i + 1)
-    if lead < 0xC2 or lead > 0xF4 or not second then
-      return false
-    end
-    -- Exclude overlong sequences, surrogates and values above U+10FFFF.
-    if
-      (lead == 0xE0 and second < 0xA0)
-      or (lead == 0xED and second >= 0xA0)
-      or (lead == 0xF0 and second < 0x90)
-      or (lead == 0xF4 and second >= 0x90)
-    then
-      return false
-    end
-    local last = i + (lead < 0xE0 and 1 or lead < 0xF0 and 2 or 3)
-    for j = i + 1, last do
-      local byte = text:byte(j)
-      if not byte or byte < 0x80 or byte > 0xBF then
-        return false
-      end
-    end
-    i = text:find("[\128-\255]", last + 1)
-  end
-  return true
-end
-
 local boms = {
   { "\255\254\0\0", "utf-32le" },
   { "\0\0\254\255", "utf-32be" },
@@ -222,25 +244,24 @@ local function convert(bytes, encoding)
     encoding = locale:match("%.([^@]+)")
       or ((locale == "C" or locale == "POSIX") and "ascii" or "utf-8")
   end
-  if encoding == "ucs-bom" then
-    for _, bom in ipairs(boms) do
-      if vim.startswith(bytes, bom[1]) then
-        if bom[2] == "utf-8" then
-          return convert(bytes, "utf-8")
-        end
-        return convert(bytes:sub(#bom[1] + 1), bom[2])
-      end
+  local name = encoding:lower():gsub("^utf(%d)", "utf-%1")
+  if name == "utf-16" or name == "utf-32" then
+    name = name .. "be"
+  end
+  for _, bom in ipairs(boms) do
+    if (name == "ucs-bom" or name == bom[2]) and vim.startswith(bytes, bom[1]) then
+      bytes, name = bytes:sub(#bom[1] + 1), bom[2]
+      break
     end
+  end
+  if name == "ucs-bom" then
     return nil
   end
-  if encoding:lower():match("^utf%-?8$") then
-    if valid_utf8(bytes) then
-      return (bytes:gsub("^\239\187\191", ""))
-    end
-    return nil
+  if name == "utf-8" then
+    return utf8_text(bytes, true)
   end
-  local text = vim.iconv(bytes, encoding, "utf-8")
-  if not text or not valid_utf8(text) then
+  local text = vim.iconv(bytes, name, "utf-8")
+  if not text then
     return nil
   end
   -- iconv() puts a question mark in place of what it cannot convert. Converting
@@ -248,7 +269,7 @@ local function convert(bytes, encoding)
   local _, before = bytes:gsub("%?", "")
   local _, after = text:gsub("%?", "")
   if after <= before then
-    return text
+    return utf8_text(text, true)
   end
 end
 
@@ -287,7 +308,9 @@ local function read_file(path)
     end
   end
   for i, line in ipairs(lines) do
-    lines[i] = line:gsub("\r$", "")
+    if i < #lines or ends_with_newline then
+      lines[i] = line:gsub("\r$", "")
+    end
   end
   return lines
 end
@@ -331,6 +354,11 @@ function M.read_range(params)
       or vim.list_slice(lines, first, finish),
     next = finish < last and finish + 1 or nil,
   }
+  if buf then
+    for i, line in ipairs(result.lines) do
+      result.lines[i] = utf8_text(line)
+    end
+  end
   state.win = win
   return result
 end
@@ -375,7 +403,6 @@ end
 local function apply(win, ranges)
   local result = assert(require("explore_with_ai.core.focus").apply(win, ranges))
   local buf = nvim.nvim_win_get_buf(win)
-  state.current = { buf = buf, ranges = result.ranges }
   state.win = win
   return { file = filename(buf), ranges = result.ranges }
 end
@@ -389,7 +416,6 @@ end
 
 local function drop_focus()
   require("explore_with_ai.core.focus").clear()
-  state.current = nil
 end
 
 local function clear(win)
@@ -479,16 +505,6 @@ function M.open(params)
   end
   local win = target()
   local buf = loaded_buffer(path)
-  local total
-  if buf then
-    settle_disk_change(buf)
-    total = nvim.nvim_buf_line_count(buf)
-  else
-    total = #read_file(path)
-  end
-  if line then
-    integer("line", line, total)
-  end
   local shown = nvim.nvim_win_get_buf(win)
   if shown ~= buf and vim.wo[win].winfixbuf then
     local file = filename(shown)
@@ -498,6 +514,16 @@ function M.open(params)
         file ~= "" and file or "[No Name]"
       )
     )
+  end
+  local total
+  if buf then
+    settle_disk_change(buf)
+    total = nvim.nvim_buf_line_count(buf)
+  else
+    total = #read_file(path)
+  end
+  if line then
+    integer("line", line, total)
   end
   buf = buf or vim.fn.bufadd(path)
   nvim.nvim_win_call(win, function()

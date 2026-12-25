@@ -55,14 +55,14 @@ lua/explore_with_ai/
 
 - `state.win` のカーソルの位置。`line` は 1 始まり、`col` は 1 始まりのバイト位置。`word` はカーソル下の単語。
 - `symbol`：位置を囲む関数の名前。treesitter で親のノードをたどり、関数のノードの `name` から取る。パーサーがない・関数の外・名前がないときは入れない。
-- `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。範囲は extmark で追っているので、上に行が増減しても今の行番号になる。範囲の行がすべて消えたら、残っているいちばん近い行になる。
+- `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。範囲はバッファの編集（`nvim_buf_attach` の `on_lines`）に合わせて更新するので、上に行が増減しても今の行番号になる。行を同じ数の行で置き換えた（`gcc` など）ときは動かない。範囲の行がすべて消えたら、残っているいちばん近い行になる。
 - `annotations`：すべてのバッファの解説の数。`depth` は、作るフェーズまでは `0`。
 
 ### `read_range(file?, start, end)`
 
 戻り値：`{ file, start, end, lines, total, next? }`
 
-- `file` を省略すると `state.win` のバッファ。読み込み済みのバッファがあれば、その内容（保存していない変更も含む）を返す。なければファイルから直接読み、バッファは作らない。文字コードは、開いたときと同じ結果になるように `fileencodings` の順に試して UTF-8 に変換する（どれにも合わなければ latin1）。
+- `file` を省略すると `state.win` のバッファ。読み込み済みのバッファがあれば、その内容（保存していない変更も含む）を返す。なければファイルから直接読み、バッファは作らない。文字コードは、開いたときと同じ結果になるように `fileencodings` の順に試して UTF-8 に変換する（どれにも合わなければ latin1）。UTF-8 として正しくないバイトが残るときは、RPC で送れるように `�` に置き換えて返す。
 - `start` が最後の行（`total`）より後ろなら `INVALID_ARGS`。`end` が後ろなら最後の行までに縮める。
 - 一度に返すのは **500 行** まで。それより長ければ先頭の 500 行だけを返し、続きの最初の行番号を `next` に入れる。エラーにすると AI が範囲を決め直してもう一度呼ぶことになるため。
 
@@ -106,7 +106,7 @@ lua/explore_with_ai/
 
 `ranges` は `{ start, end?, symbol?, occurrence? }` のリスト（1 始まり、`end` を省略すると `start` と同じ行）。最初の範囲を「主役」として扱う。
 
-**api と core の分担**：引数のチェック（行番号がバッファの中か、`start <= end` か）と、エラーコード（`INVALID_ARGS` / `SYMBOL_NOT_FOUND`）を作るのは `api`。`core/focus.lua` は正しい値が来る前提で描き、状態を持たない。`state.current` を書くのは `api`。
+**api と core の分担**：引数のチェック（行番号がバッファの中か、`start <= end` か）と、エラーコード（`INVALID_ARGS` / `SYMBOL_NOT_FOUND`）を作るのは `api`。`core/focus.lua` は正しい値が来る前提で描く。編集に合わせて範囲を更新するので、`state.current` は `core/focus.lua` が書く。
 
 1. **単語を探す**（何か描く前に全部探す）。範囲ごとに、範囲の中の行から `symbol` を探す。
    - 文字列としてそのまま探す（正規表現にしない）。大文字と小文字は区別する。
@@ -286,7 +286,8 @@ view = {
 state = {
   win = nil,             -- AI が操作するウィンドウ
   stack = {},            -- step_in の履歴: { file, line, col, range }
-  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } } }
+  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } }, lines }。lines は行のハイライトの extmark の id
+  focus_attached = {},   -- buf -> 編集の通知を受け取っているか
   annotations = {},      -- id -> { buf, extmark_id, text, position }
   next_annotation = 1,   -- 次の解説の id
   hidden = false,        -- 解説を隠しているか

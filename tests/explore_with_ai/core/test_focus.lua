@@ -883,6 +883,85 @@ T["range_at()"]["expands only the range containing an insertion"] = function()
   eq(child.lua_get("focus.range_at(0,2)"), { start = 3, ["end"] = 3 })
 end
 
+T["range_at()"]["keeps a range when its first line is replaced"] = function()
+  fill_buffer(5)
+  child.lua([[focus.apply(0, {{start=2,["end"]=4}})]])
+  child.api.nvim_buf_set_lines(0, 1, 2, true, { "new" })
+  eq(child.lua_get("focus.range_at(0,1)"), { start = 2, ["end"] = 4 })
+end
+
+T["range_at()"]["redraws a replaced block in place"] = function()
+  fill_buffer(5)
+  child.lua([[focus.apply(0, {{start=2,["end"]=4}})]])
+  child.api.nvim_buf_set_lines(0, 1, 4, true, { "a", "b", "c" })
+  eq(focus_marks(), { { 1, 0, 4, 0, "ExploreWithAiFocusLine", true, 200 } })
+end
+
+T["range_at()"]["splits adjacent highlights around an insertion"] = function()
+  fill_buffer(4)
+  child.lua([[focus.apply(0, {{start=2},{start=3}})]])
+  child.api.nvim_buf_set_lines(0, 2, 2, true, { "between" })
+  eq(child.lua_get("focus.range_at(0,1)"), { start = 2, ["end"] = 2 })
+  eq(child.lua_get("focus.range_at(0,2)"), { start = 4, ["end"] = 4 })
+  eq(focus_marks(), {
+    { 1, 0, 2, 0, "ExploreWithAiFocusLine", true, 200 },
+    { 3, 0, 4, 0, "ExploreWithAiFocusLine", true, 200 },
+  })
+end
+
+T["range_at()"]["redraws a deleted range on the next surviving line"] = function()
+  fill_buffer(5)
+  child.lua([[focus.apply(0, {{start=2,["end"]=4}})]])
+  child.api.nvim_buf_set_lines(0, 1, 4, true, {})
+  eq(focus_marks(), { { 1, 0, 2, 0, "ExploreWithAiFocusLine", true, 200 } })
+end
+
+T["range_at()"]["coalesces edits without moving the view"] = function()
+  fill_buffer(100)
+  child.lua([[
+    focus.apply(0, {{start=2}})
+    vim.api.nvim_win_set_cursor(0, {90, 1})
+    vim.cmd.redraw()
+    local draw = focus._draw_lines
+    draws = 0
+    focus._draw_lines = function(...)
+      draws = draws + 1
+      return draw(...)
+    end
+    vim.api.nvim_buf_set_lines(0, 1, 2, true, {"one"})
+    vim.api.nvim_buf_set_lines(0, 1, 2, true, {"two"})
+    before = vim.fn.winsaveview()
+    immediate = draws
+  ]])
+  eq(child.lua_get("immediate"), 0)
+  eq(child.lua_get("draws"), 1)
+  eq(child.lua_get("vim.fn.winsaveview()"), child.lua_get("before"))
+end
+
+T["range_at()"]["reuses the attachment on repeated focus"] = function()
+  fill_buffer(4)
+  child.lua([[
+    focus.apply(0, {{start=1}})
+    focus.apply(0, {{start=2}})
+    vim.api.nvim_buf_set_lines(0, 1, 1, true, {"above"})
+  ]])
+  eq(child.lua_get("focus.range_at(0,1)"), { start = 3, ["end"] = 3 })
+end
+
+T["range_at()"]["ignores queued redraws after moving focus"] = function()
+  fill_buffer(4)
+  child.lua([[
+    old = vim.api.nvim_get_current_buf()
+    focus.apply(0, {{start=2}})
+    vim.api.nvim_buf_set_lines(old, 1, 1, true, {"above"})
+    vim.cmd("hide enew")
+    focus.apply(0, {{start=1}})
+    vim.api.nvim_buf_set_lines(old, 0, 0, true, {"more"})
+  ]])
+  eq(child.lua_get("vim.api.nvim_buf_get_extmarks(old,focus.ns,0,-1,{})"), {})
+  eq(child.lua_get("focus.range_at(0,1)"), { start = 1, ["end"] = 1 })
+end
+
 T["range_at()"]["forgets all anchors on clear"] = function()
   child.lua([[focus.apply(0, {{start=1}}); focus.clear()]])
   eq(child.lua_get("focus.range_at(0,1) == nil"), true)
