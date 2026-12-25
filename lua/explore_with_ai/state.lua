@@ -11,6 +11,7 @@
 ---@field pending? boolean
 
 ---@class explore_with_ai.state
+---@field stack explore_with_ai.core.stack.Frame[]
 ---@field win? integer
 ---@field current? explore_with_ai.state.Focus
 ---@field focus_attached table<integer, boolean>
@@ -19,6 +20,7 @@
 ---@field hidden boolean whether the user has hidden the annotations
 ---@field drawn table<integer, explore_with_ai.core.annot.Drawn> by buffer, while it has annotations to show
 local M = {
+  stack = {},
   focus_attached = {},
   annotations = {},
   next_annotation = 1,

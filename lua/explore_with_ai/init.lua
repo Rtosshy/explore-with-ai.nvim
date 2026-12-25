@@ -9,8 +9,10 @@ local M = {}
 M.version = "0.0.0-dev"
 
 ---@class explore_with_ai.Config
+---@field lsp_timeout_ms? integer
 ---@field keymaps? explore_with_ai.Keymaps|false false defines none of them
 local defaults = {
+  lsp_timeout_ms = 5000,
   ---@class explore_with_ai.Keymaps
   ---@field toggle_annotations? string|false
   ---@field clear? string|false

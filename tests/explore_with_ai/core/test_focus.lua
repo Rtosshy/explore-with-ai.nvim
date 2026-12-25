@@ -92,33 +92,33 @@ T["_find_in_line()"]["finds nothing for an empty symbol"] = function()
   eq(child.lua_get([[focus._find_in_line("abc", "")]]), {})
 end
 
-T["_find_symbol()"] = MiniTest.new_set()
+T["find_symbol()"] = MiniTest.new_set()
 
-T["_find_symbol()"]["returns every match in the range when occurrence is omitted"] = function()
+T["find_symbol()"]["returns every match in the range when occurrence is omitted"] = function()
   -- lines holds lines 10-12 of the buffer; matches carry 1-based line numbers.
   local got =
-    child.lua_get([[focus._find_symbol({ "err := f()", "if err != nil {", "}" }, 10, "err")]])
+    child.lua_get([[focus.find_symbol({ "err := f()", "if err != nil {", "}" }, 10, "err")]])
   eq(got, { { 10, 0, 3 }, { 11, 3, 6 } })
 end
 
-T["_find_symbol()"]["returns only the n-th match for occurrence = n"] = function()
+T["find_symbol()"]["returns only the n-th match for occurrence = n"] = function()
   local got =
-    child.lua_get([[focus._find_symbol({ "err := f()", "if err != nil {", "}" }, 10, "err", 2)]])
+    child.lua_get([[focus.find_symbol({ "err := f()", "if err != nil {", "}" }, 10, "err", 2)]])
   eq(got, { { 11, 3, 6 } })
 end
 
-T["_find_symbol()"]["returns nil and the count when occurrence exceeds the matches"] = function()
+T["find_symbol()"]["returns nil and the count when occurrence exceeds the matches"] = function()
   -- A table with a nil hole does not cross RPC reliably, so compare in the child.
   local got = child.lua([[
-    local matches, found = focus._find_symbol({ "err := f()", "if err != nil {", "}" }, 10, "err", 3)
+    local matches, found = focus.find_symbol({ "err := f()", "if err != nil {", "}" }, 10, "err", 3)
     return { matches == nil, found }
   ]])
   eq(got, { true, 2 })
 end
 
-T["_find_symbol()"]["returns nil and 0 when the range has no match"] = function()
+T["find_symbol()"]["returns nil and 0 when the range has no match"] = function()
   local got = child.lua([[
-    local matches, found = focus._find_symbol({ "x := f()" }, 10, "err")
+    local matches, found = focus.find_symbol({ "x := f()" }, 10, "err")
     return { matches == nil, found }
   ]])
   eq(got, { true, 0 })

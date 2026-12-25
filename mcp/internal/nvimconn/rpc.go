@@ -11,6 +11,7 @@ import (
 	"net"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/neovim/go-client/msgpack"
 	"github.com/neovim/go-client/msgpack/rpc"
@@ -114,7 +115,11 @@ func (p *peer) call(ctx context.Context, method string, params any) (any, error)
 	// Closing the socket also interrupts a blocked write or a partial reply.
 	stop := context.AfterFunc(ctx, func() { _ = p.socket.Close() })
 	defer stop()
-	if err := p.endpoint.Call("nvim_exec_lua", &response, dispatchLua, []any{method, params}); err != nil {
+	args := []any{method, params}
+	if deadline, ok := ctx.Deadline(); ok {
+		args = append(args, max(0, time.Until(deadline).Milliseconds()))
+	}
+	if err := p.endpoint.Call("nvim_exec_lua", &response, dispatchLua, args); err != nil {
 		if errors.Is(err, rpc.ErrInternal) || errors.Is(err, rpc.ErrClosed) {
 			// Serve records the cause after waking pending calls.
 			<-p.done

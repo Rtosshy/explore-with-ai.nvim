@@ -50,6 +50,14 @@ end
 
 for _, case in ipairs({
   { "open", "{}", "file" },
+  { "open", '{file="AGENTS.md",symbol=false}', "symbol" },
+  { "step_in", "{}", "symbol" },
+  { "step_in", '{symbol=""}', "symbol" },
+  { "step_in", '{symbol="x",line=2}', "line" },
+  { "step_in", '{symbol="x",occurrence=0}', "occurrence" },
+  { "references", '{symbol="x",line=false}', "line" },
+  { "references", '{symbol="x",occurrence=1.5}', "occurrence" },
+  { "references", "{symbol=vim.NIL}", "symbol" },
   { "open", '{file=""}', "file" },
   { "open", '{file="AGENTS.md", line=1.5}', "line" },
   { "open", '{file="AGENTS.md", line=0}', "line" },

@@ -10,16 +10,19 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/neovim/go-client/msgpack"
 )
 
 type step struct {
-	method   string
-	params   any
-	result   any
-	rpcError any
-	action   func(net.Conn)
+	noDeadline bool
+	maxMS      int64
+	method     string
+	params     any
+	result     any
+	rpcError   any
+	action     func(net.Conn)
 }
 
 func success(method string, result any) step {
@@ -76,7 +79,21 @@ func scripted(t testing.TB, scripts ...[]step) *fake {
 				if s.params == nil {
 					s.params = map[string]any{}
 				}
-				args := []any{"return require('explore_with_ai.rpc').dispatch(...)", []any{s.method, s.params}}
+				params := []any{s.method, s.params}
+				if !s.noDeadline {
+					args := req[3].([]any)[1].([]any)
+					if len(args) != 3 {
+						t.Errorf("missing deadline in %v", args)
+						return
+					}
+					limit := f.timeout.Milliseconds()
+					if s.maxMS > 0 {
+						limit = s.maxMS
+					}
+					checkRemaining(t, args[2], limit)
+					params = append(params, args[2])
+				}
+				args := []any{"return require('explore_with_ai.rpc').dispatch(...)", params}
 				if len(req) != 4 || fmt.Sprint(req[0]) != "0" || req[2] != "nvim_exec_lua" || !reflect.DeepEqual(req[3], args) {
 					t.Errorf("request = %#v, want nvim_exec_lua %#v", req, args)
 					return
@@ -100,4 +117,46 @@ func scripted(t testing.TB, scripts ...[]step) *fake {
 		return client, nil
 	}
 	return f
+}
+
+func checkRemaining(t testing.TB, value any, limit int64) {
+	t.Helper()
+	var ms int64
+	switch n := value.(type) {
+	case int64:
+		ms = n
+	case uint64:
+		ms = int64(n)
+	default:
+		t.Errorf("invalid remaining time %v", value)
+		return
+	}
+	if ms <= 0 || ms > limit {
+		t.Errorf("remaining time = %d ms, want 1..%d", ms, limit)
+	}
+}
+
+func TestDispatchUsesShorterParentDeadline(t *testing.T) {
+	call := success("step_in", true)
+	call.maxMS = 1500
+	f := scripted(t, []step{hello(1), call})
+	ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+	defer cancel()
+	if _, err := f.Dispatch(ctx, "step_in", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCallWithoutDeadline(t *testing.T) {
+	call := success("references", true)
+	call.noDeadline = true
+	f := scripted(t, []step{call})
+	p, err := f.open(context.Background(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.close() })
+	if _, err := p.call(context.Background(), "references", nil); err != nil {
+		t.Fatal(err)
+	}
 }

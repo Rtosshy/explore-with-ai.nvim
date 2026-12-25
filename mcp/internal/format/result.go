@@ -59,9 +59,13 @@ func lineRange(value any) string {
 }
 
 func position(result map[string]any) string {
+	return symbolPosition(result, "func ")
+}
+
+func symbolPosition(result map[string]any, prefix string) string {
 	text := fmt.Sprintf("%s:%d", filename(result["file"]), integer(result["line"]))
 	if symbol := str(result["symbol"]); symbol != "" {
-		text += " (func " + symbol + ")"
+		text += " (" + prefix + symbol + ")"
 	}
 	return text
 }
@@ -72,6 +76,11 @@ func Where(_, result map[string]any) string {
 	if word := str(result["word"]); word != "" {
 		text += fmt.Sprintf(" — cursor on %q", word)
 	}
+	return text + fmt.Sprintf("\nfocus: %s / annotations: %d / step depth: %d / view: none",
+		focusSummary(result), integer(result["annotations"]), integer(result["depth"]))
+}
+
+func focusSummary(result map[string]any) string {
 	focus := "none"
 	if current := object(result["focus"]); current != nil {
 		var ranges []string
@@ -83,22 +92,67 @@ func Where(_, result map[string]any) string {
 			focus = filename(current["file"]) + " " + focus
 		}
 	}
-	return text + fmt.Sprintf("\nfocus: %s / annotations: %d / step depth: %d / view: none",
-		focus, integer(result["annotations"]), integer(result["depth"]))
+	return focus
 }
 
 // Read renders the result of read_range.
-func Read(_, result map[string]any) string {
+func Read(args, result map[string]any) string {
+	return fmt.Sprintf("%s:%s of %d\n%s", filename(result["file"]), lineRange(result),
+		integer(result["total"]), codeExcerpt(result, integer(args["end"])))
+}
+
+func codeExcerpt(result map[string]any, end int) string {
 	var lines []string
 	for _, line := range list(result["lines"]) {
 		lines = append(lines, str(line))
 	}
-	text := fmt.Sprintf("%s:%s of %d\n%s", filename(result["file"]), lineRange(result),
-		integer(result["total"]), Code(integer(result["start"]), lines))
+	text := Code(integer(result["start"]), lines)
 	if next := integer(result["next"]); next > 0 {
-		text += fmt.Sprintf("\ncut here: call nvim_read with start = %d for the rest", next)
+		if end < next {
+			end = next + 499
+		}
+		if total := integer(result["total"]); total >= next {
+			end = min(end, total)
+		}
+		text += fmt.Sprintf("\ncut here: call nvim_read with start = %d and end = %d", next, min(end, next+499))
 	}
 	return text
+}
+
+// StepIn shows the destination and the definition around it.
+func StepIn(_, result map[string]any) string {
+	return fmt.Sprintf("→ %s, depth %d\n%s", symbolPosition(result, ""), integer(result["depth"]), codeExcerpt(result, 0))
+}
+
+// StepOut shows the restored location and focus.
+func StepOut(_, result map[string]any) string {
+	return fmt.Sprintf("← %s, depth %d\nfocus: %s", position(result), integer(result["depth"]), focusSummary(result))
+}
+
+func sourceLocations(value any) []string {
+	var lines []string
+	for _, item := range list(value) {
+		loc := object(item)
+		if loc == nil {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("%s:%d: %s", filename(loc["file"]), integer(loc["line"]), strings.TrimSpace(str(loc["text"]))))
+	}
+	return lines
+}
+
+// References shows the total even when Neovim limits the list.
+func References(_, result map[string]any) string {
+	lines := sourceLocations(result["references"])
+	total := integer(result["total"])
+	header := fmt.Sprintf("%d references", total)
+	if total == 1 {
+		header = "1 reference"
+	}
+	if total > len(lines) {
+		header += fmt.Sprintf(" (%d shown)", len(lines))
+	}
+	return strings.Join(append([]string{header}, lines...), "\n")
 }
 
 // Open renders the result of open.
@@ -126,6 +180,12 @@ func Focus(args, result map[string]any) string {
 // ErrorDetail describes the data of an error when it helps to correct the call.
 func ErrorDetail(code string, data any) string {
 	d := object(data)
+	if code == "AMBIGUOUS" {
+		if lines := sourceLocations(d["candidates"]); len(lines) > 0 {
+			return "\n" + strings.Join(lines, "\n")
+		}
+		return ""
+	}
 	if code != "SYMBOL_NOT_FOUND" || d["index"] == nil {
 		return ""
 	}

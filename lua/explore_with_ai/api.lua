@@ -5,7 +5,9 @@ local nvim = vim.api
 local annot = require("explore_with_ai.core.annot")
 local errors = require("explore_with_ai.errors")
 local nav = require("explore_with_ai.core.nav")
+local stack = require("explore_with_ai.core.stack")
 local state = require("explore_with_ai.state")
+local text = require("explore_with_ai.core.text")
 
 local function optional(value)
   if value ~= vim.NIL then
@@ -108,56 +110,6 @@ local function filename(buf)
   return display(nvim.nvim_buf_get_name(buf))
 end
 
--- Neovim keeps surrogates and a partial final character in UTF-8 files.
--- Both need replacing before the text crosses RPC.
-local function utf8_sequence(text, i)
-  local lead, second = text:byte(i, i + 1)
-  if lead < 0xC2 or lead > 0xF4 then
-    return i, false
-  end
-  local last = i + (lead < 0xE0 and 1 or lead < 0xF0 and 2 or 3)
-  for j = i + 1, last do
-    local byte = text:byte(j)
-    if not byte then
-      return #text, false, true
-    end
-    if byte < 0x80 or byte > 0xBF then
-      return j - 1, false
-    end
-  end
-  if lead == 0xED and second >= 0xA0 then
-    return last, false, true
-  end
-  local invalid = (lead == 0xE0 and second < 0xA0)
-    or (lead == 0xF0 and second < 0x90)
-    or (lead == 0xF4 and second >= 0x90)
-  return last, not invalid
-end
-
-local function utf8_text(text, detecting)
-  local i = text:find("[\128-\255]")
-  local parts, start = {}, 1
-  while i do
-    local last, valid, tolerated = utf8_sequence(text, i)
-    if not valid then
-      if detecting and not tolerated then
-        return nil
-      end
-      -- On reading, Neovim turns each byte of a cut-off last character into "?".
-      local surrogate = text:byte(i) == 0xED and last == i + 2
-      local cut_off = detecting and last == #text and not surrogate
-      parts[#parts + 1] = text:sub(start, i - 1) .. (cut_off and ("?"):rep(last - i + 1) or "�")
-      start = last + 1
-    end
-    i = text:find("[\128-\255]", last + 1)
-  end
-  if start == 1 then
-    return text
-  end
-  parts[#parts + 1] = text:sub(start)
-  return table.concat(parts)
-end
-
 local function position(win)
   local buf = nvim.nvim_win_get_buf(win)
   local cursor = nvim.nvim_win_get_cursor(win)
@@ -166,7 +118,7 @@ local function position(win)
     file = filename(buf),
     line = cursor[1],
     col = cursor[2] + 1,
-    symbol = symbol and utf8_text(symbol),
+    symbol = symbol and text.utf8(symbol),
   }
 end
 
@@ -213,114 +165,26 @@ function M.get_location(params)
     -- expand() raises E348 on an empty line.
     local ok, word = pcall(vim.fn.expand, "<cword>")
     if ok and word ~= "" then
-      return utf8_text(word)
+      return text.utf8(word)
     end
   end)
   result.focus = current_focus()
   result.annotations = #annotation_ids()
-  result.depth = 0
+  result.depth = #state.stack
   state.win = win
   return result
 end
 
-local function check_file(path)
-  local stat = vim.uv.fs_stat(path)
-  if not stat or stat.type ~= "file" or vim.fn.filereadable(path) == 0 then
-    errors.raise("FILE_NOT_FOUND", "Cannot read " .. path, { file = display(path) })
-  end
-end
-
-local boms = {
-  { "\255\254\0\0", "utf-32le" },
-  { "\0\0\254\255", "utf-32be" },
-  { "\239\187\191", "utf-8" },
-  { "\255\254", "utf-16le" },
-  { "\254\255", "utf-16be" },
-}
-
-local function convert(bytes, encoding)
-  if encoding == "default" then
-    local locale = vim.v.ctype
-    encoding = locale:match("%.([^@]+)")
-      or ((locale == "C" or locale == "POSIX") and "ascii" or "utf-8")
-  end
-  local name = encoding:lower():gsub("^utf(%d)", "utf-%1")
-  if name == "utf-16" or name == "utf-32" then
-    name = name .. "be"
-  end
-  for _, bom in ipairs(boms) do
-    if (name == "ucs-bom" or name == bom[2]) and vim.startswith(bytes, bom[1]) then
-      bytes, name = bytes:sub(#bom[1] + 1), bom[2]
-      break
-    end
-  end
-  if name == "ucs-bom" then
-    return nil
-  end
-  if name == "utf-8" then
-    return utf8_text(bytes, true)
-  end
-  local text = vim.iconv(bytes, name, "utf-8")
-  if not text then
-    return nil
-  end
-  -- iconv() puts a question mark in place of what it cannot convert. Converting
-  -- back is no test: CP932 has several byte sequences for one character.
-  local _, before = bytes:gsub("%?", "")
-  local _, after = text:gsub("%?", "")
-  if after <= before then
-    return utf8_text(text, true)
-  end
-end
-
-local function decode(bytes)
-  local encodings = vim.opt.fileencodings:get()
-  if #encodings == 0 then
-    encodings = { vim.go.fileencoding ~= "" and vim.go.fileencoding or "utf-8" }
-  end
-  for _, encoding in ipairs(encodings) do
-    local text = convert(bytes, encoding)
-    if text then
-      return text
-    end
-  end
-  return vim.iconv(bytes, "latin1", "utf-8")
+local function unreadable(path)
+  errors.raise("FILE_NOT_FOUND", "Cannot read " .. path, { file = display(path) })
 end
 
 local function read_file(path)
-  check_file(path)
-  -- Decode before splitting: a newline can span multiple bytes.
-  local file = io.open(path, "rb")
-  local bytes = file and file:read("*a")
-  if file then
-    file:close()
-  end
-  if not bytes then
-    errors.raise("FILE_NOT_FOUND", "Cannot read " .. path, { file = display(path) })
-  end
-  local text = decode(bytes)
-  local lines = vim.split(text:gsub("\n$", ""), "\n", { plain = true })
-  -- As Neovim does, take CRLF for the line ending only when every line has it.
-  local ends_with_newline = text:sub(-1) == "\n"
-  for i, line in ipairs(lines) do
-    if line:sub(-1) ~= "\r" and (i < #lines or ends_with_newline) then
-      return lines
-    end
-  end
-  for i, line in ipairs(lines) do
-    if i < #lines or ends_with_newline then
-      lines[i] = line:gsub("\r$", "")
-    end
+  local lines = nav.file_lines(path)
+  if not lines then
+    unreadable(path)
   end
   return lines
-end
-
--- Neovim knows a file by its inode, so this also finds it under another name (a
--- symlink or a hard link). Not bufnr(): it matches names as patterns.
-local function loaded_buffer(path)
-  if vim.fn.bufloaded(path) == 1 then
-    return vim.fn.bufadd(path) -- returns the existing buffer
-  end
 end
 
 local function read_source(win, file)
@@ -328,7 +192,7 @@ local function read_source(win, file)
     return nvim.nvim_win_get_buf(win)
   end
   local path = absolute(file)
-  local buf = loaded_buffer(path)
+  local buf = nav.loaded_buffer(path)
   if buf then
     return buf
   end
@@ -356,11 +220,17 @@ function M.read_range(params)
   }
   if buf then
     for i, line in ipairs(result.lines) do
-      result.lines[i] = utf8_text(line)
+      result.lines[i] = text.utf8(line)
     end
   end
   state.win = win
   return result
+end
+
+local function check_symbol(arg, symbol)
+  if type(symbol) ~= "string" or symbol == "" or symbol:find("[\r\n%z]") then
+    invalid(arg, "expected a non-empty single-line string")
+  end
 end
 
 local function validate_range(range, arg, total)
@@ -370,8 +240,8 @@ local function validate_range(range, arg, total)
   local first, last = bounds(arg .. ".", range, total, true)
   local symbol = optional(range.symbol)
   local occurrence = optional(range.occurrence)
-  if symbol ~= nil and (type(symbol) ~= "string" or symbol == "" or symbol:find("[\r\n]")) then
-    invalid(arg .. ".symbol", "expected a non-empty single-line string")
+  if symbol ~= nil then
+    check_symbol(arg .. ".symbol", symbol)
   end
   if occurrence ~= nil then
     integer(arg .. ".occurrence", occurrence)
@@ -460,7 +330,7 @@ end
 -- Shows `buf` in the current window, loading it there if needed: a user's
 -- FileType and BufReadPost autocmds set window options and restore the cursor,
 -- which would be lost if the file were loaded anywhere else.
-local function show_buffer(buf)
+local function show_buffer(buf, restoring)
   local old = nvim.nvim_get_current_buf()
   if old == buf then
     vim.cmd("normal! m'")
@@ -484,7 +354,8 @@ local function show_buffer(buf)
     end,
   })
   -- :buffer records the jump. :hide preserves edits even with 'nohidden'.
-  local ok, err = pcall(vim.cmd, "silent hide buffer " .. buf)
+  local modifiers = restoring and "noautocmd keepjumps " or ""
+  local ok, err = pcall(vim.cmd, modifiers .. "silent hide buffer " .. buf)
   nvim.nvim_del_autocmd(id)
   if protect and nvim.nvim_buf_is_valid(old) then
     vim.bo[old].bufhidden = hidden
@@ -495,16 +366,8 @@ local function show_buffer(buf)
   end
 end
 
----@param params table
----@return table
-function M.open(params)
-  local path = absolute(params.file)
-  local line = optional(params.line)
-  if line ~= nil then
-    integer("line", line)
-  end
-  local win = target()
-  local buf = loaded_buffer(path)
+-- Refuse before anything is loaded or changed.
+local function check_pinned(win, buf)
   local shown = nvim.nvim_win_get_buf(win)
   if shown ~= buf and vim.wo[win].winfixbuf then
     local file = filename(shown)
@@ -515,34 +378,262 @@ function M.open(params)
       )
     )
   end
-  local total
+end
+
+local function prepare(path, line)
+  local buf = nav.loaded_buffer(path)
+  local lines
   if buf then
     settle_disk_change(buf)
-    total = nvim.nvim_buf_line_count(buf)
   else
-    total = #read_file(path)
+    lines = read_file(path)
   end
+  local total = buf and nvim.nvim_buf_line_count(buf) or #lines
   if line then
     integer("line", line, total)
   end
+  return buf, lines, total
+end
+
+local function show(win, buf, path)
   buf = buf or vim.fn.bufadd(path)
   nvim.nvim_win_call(win, function()
     show_buffer(buf)
   end)
   vim.bo[buf].buflisted = true
+  return buf
+end
+
+local function move(win, line, col)
+  nvim.nvim_win_set_cursor(win, { line, col })
+  vim.cmd.redraw()
+end
+
+local function find(source, ranges, symbol, occurrence)
+  local match, found = nav.find_symbol(source, ranges, symbol, occurrence)
+  if not match then
+    errors.raise(
+      "SYMBOL_NOT_FOUND",
+      "Symbol not found: " .. symbol,
+      { symbol = symbol, found = found }
+    )
+  end
+  return match[1], match[2]
+end
+
+---@param params table
+---@return table
+function M.open(params)
+  local path = absolute(params.file)
+  local line = optional(params.line)
+  if line ~= nil then
+    integer("line", line)
+  end
+  local symbol = optional(params.symbol)
+  if symbol ~= nil then
+    check_symbol("symbol", symbol)
+  end
+  local win = target()
+  check_pinned(win, nav.loaded_buffer(path))
+  local buf, lines, total = prepare(path, line)
+  local col
+  if symbol then
+    line, col = find(buf or lines, { { start = line or 1, ["end"] = line or total } }, symbol, 1)
+  end
+  buf = show(win, buf, path)
   if line then
     -- Autocmds may have changed the text while the file was loading.
     line = math.min(line, nvim.nvim_buf_line_count(buf))
-    -- Focus first: moving the cursor would scroll the line to the window's edge,
-    -- and the focus leaves a visible line where it is.
     apply(win, { { start = line } })
     local text = nvim.nvim_buf_get_lines(buf, line - 1, line, true)[1]
-    nvim.nvim_win_set_cursor(win, { line, (text:find("%S") or 1) - 1 })
-    vim.cmd.redraw()
+    move(win, line, col or (text:find("%S") or 1) - 1)
   else
     clear(win)
   end
   return position(win)
+end
+
+-- Leave time for loading and rendering before MCP's 10-second deadline.
+local MAX_LSP_TIMEOUT_MS = 8000
+
+local function call_site(win, params, deadline)
+  local buf = nvim.nvim_win_get_buf(win)
+  check_symbol("symbol", params.symbol)
+  local occurrence = optional(params.occurrence)
+  if occurrence ~= nil then
+    integer("occurrence", occurrence)
+  end
+  local line = optional(params.line)
+  local ranges
+  if line ~= nil then
+    integer("line", line, nvim.nvim_buf_line_count(buf))
+  elseif state.current and state.current.buf == buf then
+    ranges = state.current.ranges
+  else
+    line = nvim.nvim_win_get_cursor(win)[1]
+  end
+  local row, col = find(buf, ranges or { { start = line } }, params.symbol, occurrence or 1)
+  local timeout = integer("lsp_timeout_ms", require("explore_with_ai").config.lsp_timeout_ms)
+  if deadline then
+    local remaining = math.floor((deadline - vim.uv.hrtime()) / 1e6)
+    timeout = math.min(timeout, math.max(1, remaining - 1000))
+  end
+  return buf, row, col, math.min(timeout, MAX_LSP_TIMEOUT_MS)
+end
+
+local function snippets(items, texts)
+  local result = {}
+  for i, item in ipairs(items) do
+    result[i] = { file = display(item.path), line = item.line, text = texts[item] }
+  end
+  return result
+end
+
+---@param params table
+---@param deadline? number Monotonic time in nanoseconds.
+---@return table
+function M.references(params, deadline)
+  local win = target()
+  local buf, line, col, timeout = call_site(win, params, deadline)
+  local items, texts, total = nav.references(buf, line, col, timeout, display)
+  state.win = win
+  return { references = snippets(items, texts), total = total }
+end
+
+local hide_commands = { wipe = "bwipeout", delete = "bdelete", unload = "bunload" }
+
+-- Defer destructive policies until the caller is no longer needed for rollback.
+local function protect_caller(buf)
+  local hidden = vim.bo[buf].bufhidden
+  if hide_commands[hidden] then
+    vim.bo[buf].bufhidden = "hide"
+    return hidden
+  end
+end
+
+local function restore_policy(buf, hidden, success)
+  if not hidden or not nvim.nvim_buf_is_valid(buf) then
+    return
+  end
+  vim.bo[buf].bufhidden = hidden
+  if success and not vim.bo[buf].modified and #vim.fn.win_findbuf(buf) == 0 then
+    vim.cmd("silent " .. hide_commands[hidden] .. " " .. buf)
+  end
+end
+
+---@param params table
+---@param deadline? number Monotonic time in nanoseconds.
+---@return table
+function M.step_in(params, deadline)
+  local win = target()
+  local buf, line, col, timeout = call_site(win, params, deadline)
+  local tick = nvim.nvim_buf_get_changedtick(buf)
+  local items, texts = nav.definition(buf, line, col, timeout)
+  if #items == 0 then
+    errors.raise("NO_DEFINITION", "No definition for " .. params.symbol)
+  elseif #items > 1 then
+    errors.raise(
+      "AMBIGUOUS",
+      "Multiple definitions for " .. params.symbol,
+      { candidates = snippets(items, texts) }
+    )
+  end
+  local dest = items[1]
+  check_pinned(win, nav.loaded_buffer(dest.path))
+  local target_buf = prepare(dest.path, dest.line)
+  -- request_sync processes events while waiting.
+  if nvim.nvim_win_get_buf(win) ~= buf or nvim.nvim_buf_get_changedtick(buf) ~= tick then
+    errors.raise("INTERNAL", "Caller changed during definition lookup. Call nvim_step_in again.")
+  end
+  if deadline and vim.uv.hrtime() >= deadline then
+    errors.raise("LSP_TIMEOUT", "Definition lookup exceeded the RPC deadline")
+  end
+  local current, previous_win = state.current, state.win
+  local frame = stack.capture(win, line, col, current)
+  local hidden
+  local ok, result = pcall(function()
+    if target_buf ~= buf then
+      hidden = protect_caller(buf)
+    end
+    local shown = show(win, target_buf, dest.path)
+    table.insert(state.stack, frame)
+    local row = math.min(dest.line, nvim.nvim_buf_line_count(shown))
+    local first, last = nav.function_range(shown, row, dest.col)
+    apply(win, { { start = first, ["end"] = last } })
+    move(win, row, dest.col)
+    local result = M.read_range({ start = first, ["end"] = last })
+    local at = position(win)
+    result.line, result.col, result.symbol = at.line, at.col, at.symbol or params.symbol
+    result.depth = #state.stack
+    return result
+  end)
+  pcall(restore_policy, buf, hidden, ok)
+  if ok then
+    return result
+  end
+
+  -- Cleanup is best effort: autocmds may have closed the window or wiped a buffer.
+  if state.stack[#state.stack] == frame then
+    table.remove(state.stack)
+  end
+  pcall(stack.release, frame)
+  pcall(nvim.nvim_win_call, win, function()
+    if nvim.nvim_get_current_buf() ~= buf then
+      settle_disk_change(buf)
+      show_buffer(buf, true)
+    end
+    vim.fn.winrestview(frame.view)
+  end)
+  state.current, state.win = current, previous_win
+  pcall(function()
+    local focus = require("explore_with_ai.core.focus")
+    if current then
+      focus.draw(current.buf, current.ranges)
+    else
+      focus.clear()
+    end
+    vim.cmd.redraw()
+  end)
+  error(result, 0)
+end
+
+---@param params table
+---@return table
+function M.step_out(params)
+  local frame = state.stack[#state.stack]
+  if not frame then
+    errors.raise("STACK_EMPTY", "No caller to return to")
+  end
+  local win = target()
+  local buf = frame.buf
+  if not nvim.nvim_buf_is_loaded(buf) then
+    buf = frame.path ~= "" and nav.loaded_buffer(frame.path) or nil
+    if not buf and not nav.readable(frame.path) then
+      table.remove(state.stack)
+      unreadable(frame.path)
+    end
+  end
+  check_pinned(win, buf)
+  if buf then
+    settle_disk_change(buf)
+  end
+  buf = show(win, buf, frame.path)
+  table.remove(state.stack)
+  local view, ranges = stack.restore(frame, buf, win)
+  if #ranges > 0 then
+    require("explore_with_ai.core.focus").draw(buf, ranges)
+  else
+    drop_focus()
+  end
+  state.win = win
+  nvim.nvim_win_call(win, function()
+    vim.fn.winrestview(view)
+  end)
+  vim.cmd.redraw()
+  local result = position(win)
+  result.depth = #state.stack
+  result.focus = current_focus()
+  return result
 end
 
 ---@param buf? integer only this buffer
