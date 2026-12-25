@@ -28,12 +28,15 @@ local MIN_TEXT_WIDTH = 20
 local BODY = "ExploreWithAiAnnotation"
 local BORDER = "ExploreWithAiAnnotationBorder"
 local TITLE = "ExploreWithAiAnnotationTitle"
+local SIGN_HL = "ExploreWithAiAnnotationSign"
+local ID = "ExploreWithAiAnnotationId"
 
 function M.define_highlights()
   vim.api.nvim_set_hl(0, BODY, { default = true, link = "NormalFloat" })
   vim.api.nvim_set_hl(0, BORDER, { default = true, link = "FloatBorder" })
   vim.api.nvim_set_hl(0, TITLE, { default = true, link = "FloatTitle" })
-  vim.api.nvim_set_hl(0, "ExploreWithAiAnnotationSign", { default = true, link = "DiagnosticInfo" })
+  vim.api.nvim_set_hl(0, SIGN_HL, { default = true, link = "DiagnosticInfo" })
+  vim.api.nvim_set_hl(0, ID, { default = true, link = "Comment" })
 end
 
 --- Starts following a line.
@@ -297,50 +300,62 @@ local function eol_room(win, line, width)
   end)
 end
 
-local function truncate(chunks, room)
-  local result = {}
-  room = room - vim.fn.strdisplaywidth("…")
-  for _, chunk in ipairs(chunks) do
-    local width = vim.fn.strdisplaywidth(chunk[1])
-    if width > room then
-      local prefix = {}
-      for _, char in ipairs(vim.fn.split(chunk[1], "\\zs")) do
-        room = room - vim.fn.strdisplaywidth(char)
-        if room < 0 then
-          break
-        end
-        prefix[#prefix + 1] = char
-      end
-      result[#result + 1] = { table.concat(prefix) .. "…", chunk[2] }
+local function truncate(text, cap)
+  local prefix = {}
+  local room = cap - vim.fn.strdisplaywidth("…")
+  for _, char in ipairs(vim.fn.split(text, "\\zs")) do
+    room = room - vim.fn.strdisplaywidth(char)
+    if room < 0 then
       break
     end
-    result[#result + 1] = chunk
+    prefix[#prefix + 1] = char
+  end
+  return table.concat(prefix) .. "…"
+end
+
+local function text_cap(widths, room)
+  -- Give short notes their full width before sharing the rest equally.
+  table.sort(widths)
+  for i, width in ipairs(widths) do
+    local share = math.floor(room / (#widths - i + 1))
+    if width > share then
+      return share
+    end
     room = room - width
   end
-  return result
+  return nil
 end
 
 ---@package
 ---@param items explore_with_ai.core.annot.Item[]
 ---@param room integer
----@return string[][]? chunks nil to draw all notes above the line
+---@return (string|string[])[][]? chunks nil to draw all notes above the line
 function M._eol_text(items, room)
-  local chunks, width = {}, 0
-  for _, item in ipairs(items) do
-    local title = ("AI %d:"):format(item.id)
-    local body = " " .. item.text:gsub("\t", " ") .. " "
-    chunks[#chunks + 1] = { " ", BODY }
-    chunks[#chunks + 1] = { title, TITLE }
-    chunks[#chunks + 1] = { body, BODY }
-    width = width + 1 + vim.fn.strdisplaywidth(title) + vim.fn.strdisplaywidth(body)
+  local notes, widths = {}, {}
+  local available = room
+  for i, item in ipairs(items) do
+    local id = tostring(item.id)
+    local text = item.text:gsub("\t", " ")
+    local width = vim.fn.strdisplaywidth(text)
+    notes[i] = { id = id, text = text, width = width }
+    widths[i] = width
+    available = available - vim.fn.strdisplaywidth("▍ " .. id .. " ")
   end
-  if width <= room then
-    return chunks
-  end
-  if room < MIN_TEXT_WIDTH then
+
+  local cap = text_cap(widths, available)
+  if cap and (room < MIN_TEXT_WIDTH or cap < 4) then
     return nil
   end
-  return truncate(chunks, room)
+
+  local chunks = {}
+  for _, note in ipairs(notes) do
+    local text = cap and note.width > cap and truncate(note.text, cap) or note.text
+    chunks[#chunks + 1] = { "▍", { BODY, SIGN_HL } }
+    chunks[#chunks + 1] = { text .. " ", BODY }
+    chunks[#chunks + 1] = { note.id, { BODY, ID } }
+    chunks[#chunks + 1] = { " ", BODY }
+  end
+  return chunks
 end
 
 -- Decide for the whole line before merging any overflow with above annotations.
