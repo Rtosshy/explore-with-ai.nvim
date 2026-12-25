@@ -133,6 +133,8 @@ func TestCallTool(t *testing.T) {
 		{"nvim_annotate", "annotate", object{"line": 306.0, "text": "Write output.", "position": "below",
 			"focus": object{"ranges": []any{object{"start": 306.0, "end": 308.0, "symbol": "x", "occurrence": 2.0}}}},
 			object{"id": int64(3), "file": "print.go", "line": int64(306), "position": "below"}, "annotation 3 added below print.go:306"},
+		{"nvim_annotate", "annotate", object{"line": 306.0, "text": "Write output.", "position": "eol"},
+			object{"id": int64(3), "file": "print.go", "line": int64(306), "position": "eol"}, "annotation 3 added at the end of print.go:306"},
 		{"nvim_annotation_update", "update_annotation", object{"id": 3.0, "text": "New text"}, object{}, "annotation 3 updated"},
 		{"nvim_annotation_remove", "remove_annotation", object{"id": 3.0}, object{}, "annotation 3 removed"},
 		{"nvim_annotation_list", "list_annotations", object{}, object{"annotations": []any{

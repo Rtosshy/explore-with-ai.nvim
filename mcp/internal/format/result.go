@@ -207,9 +207,17 @@ func visibilityNote(result map[string]any) string {
 	return ""
 }
 
+func annotationPlacement(a map[string]any) string {
+	placement := str(a["position"])
+	if placement == "eol" {
+		placement = "at the end of"
+	}
+	return placement + " " + position(a)
+}
+
 // Annotate renders the newly assigned ID and placement.
 func Annotate(_, result map[string]any) string {
-	return fmt.Sprintf("annotation %d added %s %s", integer(result["id"]), str(result["position"]), position(result)) + visibilityNote(result)
+	return fmt.Sprintf("annotation %d added %s", integer(result["id"]), annotationPlacement(result)) + visibilityNote(result)
 }
 
 // AnnotationList keeps the order and original text supplied by Neovim.
@@ -217,7 +225,7 @@ func AnnotationList(_, result map[string]any) string {
 	var entries []string
 	for _, item := range list(result["annotations"]) {
 		a := object(item)
-		entries = append(entries, fmt.Sprintf("annotation %d %s %s: %s", integer(a["id"]), str(a["position"]), position(a), str(a["text"])))
+		entries = append(entries, fmt.Sprintf("annotation %d %s: %s", integer(a["id"]), annotationPlacement(a), str(a["text"])))
 	}
 	if len(entries) == 0 {
 		return "There are no annotations." + visibilityNote(result)

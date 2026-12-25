@@ -86,7 +86,7 @@ var tools = []tool{
 			"properties": {
 				"line": {"type": "integer", "minimum": 1, "description": "Line to explain, 1-based."},
 				"text": ` + annotationTextSchema + `,
-				"position": {"type": "string", "enum": ["above", "below"], "description": "Defaults to above."},
+				"position": {"type": "string", "enum": ["above", "below", "eol"], "description": "Defaults to above. Use eol for one short line of text."},
 				"focus": ` + focusSchema + `
 			},
 			"required": ["line", "text"],

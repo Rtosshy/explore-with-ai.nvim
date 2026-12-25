@@ -86,6 +86,137 @@ T["annotate shows the text below the line"] = function()
   })
 end
 
+T["eol notes share a mark and coexist with an above annotation"] = function()
+  call("annotate", { line = 2, position = "eol", text = "first" })
+  call("annotate", { line = 2, text = "above" })
+  call("annotate", { line = 2, position = "eol", text = "last" })
+  eq(screen(), {
+    "one",
+    "  ╭─ AI 2 ─╮",
+    "  │ above  │",
+    "  ╰────────╯",
+    "  two  AI 1: first  AI 3: last",
+    "three",
+    "four",
+  })
+  eq(child.lua_get("#a.nvim_buf_get_extmarks(0, annot.ns_view, 0, -1, {})"), 2)
+end
+
+T["all notes fall back above line 1 in ID order and return after widening"] = function()
+  local code = ("x"):rep(44)
+  child.api.nvim_buf_set_lines(0, 0, 1, false, { code })
+  call("annotate", { line = 1, position = "eol", text = "first" })
+  call("annotate", { line = 1, text = "middle" })
+  call("annotate", { line = 1, position = "eol", text = "last" })
+  eq(screen(), {
+    "╭─ AI 1 ─╮",
+    "│ first  │",
+    "╰────────╯",
+    "╭─ AI 2 ─╮",
+    "│ middle │",
+    "╰────────╯",
+    "╭─ AI 3 ─╮",
+    "│ last   │",
+    "╰────────╯",
+    code,
+    "  two",
+    "three",
+    "four",
+  })
+  eq(call("list_annotations").annotations[1].position, "eol")
+  child.o.columns = 80
+  eq(screen(), {
+    "╭─ AI 2 ─╮",
+    "│ middle │",
+    "╰────────╯",
+    code .. "  AI 1: first  AI 3: last",
+    "  two",
+    "three",
+    "four",
+  })
+end
+
+T["inline virtual text counts toward the line width"] = function()
+  child.lua([[
+    a.nvim_buf_set_extmark(0, a.nvim_create_namespace("hint"), 0, 0, {
+      virt_text = { { ("x"):rep(50) } },
+      virt_text_pos = "inline",
+    })
+  ]])
+  call("annotate", { line = 1, position = "eol", text = "a\tb" })
+  eq(vim.list_slice(screen(), 1, 2), { "╭─ AI 1 ─╮", "│ a b    │" })
+  eq(call("list_annotations").annotations[1].text, "a\tb")
+end
+
+T["wrap uses the last screen row"] = function()
+  child.wo.wrap = true
+  child.api.nvim_buf_set_lines(0, 0, 1, false, { ("x"):rep(65) })
+  call("annotate", { line = 1, position = "eol", text = "note" })
+  eq(screen()[2], "xxxxx  AI 1: note")
+end
+
+T["nowrap leaves no room beyond the right edge"] = function()
+  child.wo.wrap = false
+  child.api.nvim_buf_set_lines(0, 0, 1, false, { ("x"):rep(65) })
+  call("annotate", { line = 1, position = "eol", text = "note" })
+  eq(
+    vim.list_slice(screen(), 1, 3),
+    { "╭─ AI 1 ─╮", "│ note   │", "╰────────╯" }
+  )
+end
+
+T["a wrapped line that exactly fills the row shows the note above"] = function()
+  child.wo.wrap = true
+  child.api.nvim_buf_set_lines(0, 0, 1, false, { ("x"):rep(60) })
+  call("annotate", { line = 1, position = "eol", text = "note" })
+  eq(
+    vim.list_slice(screen(), 1, 3),
+    { "╭─ AI 1 ─╮", "│ note   │", "╰────────╯" }
+  )
+end
+
+T["the gap after the code counts against the room for a note"] = function()
+  local code = ("x"):rep(39)
+  child.api.nvim_buf_set_lines(0, 0, 1, false, { code })
+  call("annotate", { line = 1, position = "eol", text = ("y"):rep(30) })
+  eq(screen()[1], code .. "  AI 1: " .. ("y"):rep(12) .. "…")
+end
+
+for name, newline in pairs({ CR = "\r", LF = "\n", CRLF = "\r\n" }) do
+  T["eol rejects " .. name .. " before adding or updating"] = function()
+    call("annotate", { line = 1, position = "eol", text = "original" })
+    child.lua("before = snapshot()")
+    local text = "a" .. newline .. "b"
+    for method, params in pairs({
+      annotate = { line = 2, position = "eol", text = text, focus = { ranges = { { start = 2 } } } },
+      update_annotation = { id = 1, text = text },
+    }) do
+      local err = call(method, params)
+      eq({ err.code, err.data.arg }, { "INVALID_ARGS", "text" })
+      eq(child.lua_get("vim.deep_equal(snapshot(), before)"), true)
+    end
+  end
+end
+
+T["eol notes can be hidden, updated, listed and removed without edits"] = function()
+  child.lua("seq = vim.fn.undotree().seq_last")
+  eq(call("annotate", { line = 1, position = "eol", text = "old" }).position, "eol")
+  eq(screen(), { "one  AI 1: old", "  two", "three", "four" })
+  child.lua("api.toggle_annotations()")
+  eq(call("update_annotation", { id = 1, text = "new" }).hidden, true)
+  eq(screen()[1], "one")
+  eq(call("list_annotations"), {
+    hidden = true,
+    annotations = { { id = 1, file = "", line = 1, position = "eol", text = "new" } },
+  })
+  child.lua("api.toggle_annotations()")
+  eq(screen()[1], "one  AI 1: new")
+  call("remove_annotation", { id = 1 })
+  eq(screen()[1], "one")
+  eq(child.bo.modified, false)
+  eq(child.lua_get("vim.fn.undotree().seq_last == seq"), true)
+end
+
 T["an annotation above line 1 is visible"] = function()
   call("annotate", { line = 1, text = "a\nb" })
   eq(screen(), {

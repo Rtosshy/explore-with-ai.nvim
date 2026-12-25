@@ -1,7 +1,7 @@
---- Shows annotations as virtual lines next to the code.
+--- Shows annotations as virtual lines or end-of-line notes next to the code.
 ---
 --- Two namespaces: `ns` holds one mark per annotation that only follows its
---- line, `ns_view` holds the virtual lines, which are redrawn from scratch.
+--- line, `ns_view` holds the decorations, which are redrawn from scratch.
 --- Holds no state; see docs/spec/lua.md (annotate).
 ---@class explore_with_ai.core.annot
 ---@field ns integer
@@ -17,7 +17,7 @@ local SIGN = "▍ "
 -- The indent gives way when it would leave less room for text than this.
 local MIN_TEXT_WIDTH = 20
 
----@alias explore_with_ai.core.annot.Position "above"|"below"
+---@alias explore_with_ai.core.annot.Position "above"|"below"|"eol"
 
 ---@class explore_with_ai.core.annot.Item
 ---@field id integer
@@ -282,6 +282,92 @@ function M.is_stale(buf, drawn, preferred)
     )
 end
 
+---@param win integer
+---@param line integer
+---@param width integer
+---@return integer
+local function eol_room(win, line, width)
+  return vim.api.nvim_win_call(win, function()
+    local used = vim.fn.virtcol({ line, "$" }) - 1
+    if vim.wo.wrap and used > 0 and width > 0 then
+      -- An exact fill ends on the last cell, not on a new screen row.
+      used = (used - 1) % width + 1
+    end
+    return width - used - 1 -- Neovim leaves a cell before eol virtual text.
+  end)
+end
+
+local function truncate(chunks, room)
+  local result = {}
+  room = room - vim.fn.strdisplaywidth("…")
+  for _, chunk in ipairs(chunks) do
+    local width = vim.fn.strdisplaywidth(chunk[1])
+    if width > room then
+      local prefix = {}
+      for _, char in ipairs(vim.fn.split(chunk[1], "\\zs")) do
+        room = room - vim.fn.strdisplaywidth(char)
+        if room < 0 then
+          break
+        end
+        prefix[#prefix + 1] = char
+      end
+      result[#result + 1] = { table.concat(prefix) .. "…", chunk[2] }
+      break
+    end
+    result[#result + 1] = chunk
+    room = room - width
+  end
+  return result
+end
+
+---@package
+---@param items explore_with_ai.core.annot.Item[]
+---@param room integer
+---@return string[][]? chunks nil to draw all notes above the line
+function M._eol_text(items, room)
+  local chunks, width = {}, 0
+  for _, item in ipairs(items) do
+    local title = ("AI %d:"):format(item.id)
+    local body = " " .. item.text:gsub("\t", " ") .. " "
+    chunks[#chunks + 1] = { " ", BODY }
+    chunks[#chunks + 1] = { title, TITLE }
+    chunks[#chunks + 1] = { body, BODY }
+    width = width + 1 + vim.fn.strdisplaywidth(title) + vim.fn.strdisplaywidth(body)
+  end
+  if width <= room then
+    return chunks
+  end
+  if room < MIN_TEXT_WIDTH then
+    return nil
+  end
+  return truncate(chunks, room)
+end
+
+-- Decide for the whole line before merging any overflow with above annotations.
+local function draw_eol(buf, items, win, width)
+  local notes, shown = {}, {}
+  for _, item in ipairs(items) do
+    if item.position == "eol" then
+      local line = M.line(buf, item.extmark_id)
+      if line then
+        notes[line] = notes[line] or {}
+        table.insert(notes[line], item)
+      end
+    end
+  end
+  for line, group in pairs(notes) do
+    local chunks = M._eol_text(group, eol_room(win, line, width))
+    if chunks then
+      vim.api.nvim_buf_set_extmark(buf, M.ns_view, line - 1, 0, {
+        virt_text = chunks,
+        virt_text_pos = "eol",
+      })
+      shown[line] = true
+    end
+  end
+  return shown
+end
+
 --- Redraws the annotations of a buffer. Draws nothing while no window shows it.
 ---@param buf integer
 ---@param items explore_with_ai.core.annot.Item[] all of the buffer's, in the order to show them
@@ -299,16 +385,19 @@ function M.draw(buf, items, preferred, previous)
   -- so one extmark per line and position holds all of them.
   local style = M._border(vim.o.winborder)
   local border = M._border_chars(style)
+  local shown = draw_eol(buf, items, win, width)
   local groups = {}
   for _, item in ipairs(items) do
     local line = M.line(buf, item.extmark_id)
-    if line then
-      local key = line .. item.position
-      groups[key] = groups[key] or { line = line, above = item.position == "above", rows = {} }
+    if line and not (item.position == "eol" and shown[line]) then
+      local position = item.position == "eol" and "above" or item.position
+      local key = line .. position
+      groups[key] = groups[key] or { line = line, above = position == "above", rows = {} }
       local indent = vim.api.nvim_win_call(win, function()
         return vim.fn.indent(line)
       end)
-      vim.list_extend(groups[key].rows, M._virt_lines(item.id, item.text, width, indent, border))
+      local text = item.position == "eol" and item.text:gsub("\t", " ") or item.text
+      vim.list_extend(groups[key].rows, M._virt_lines(item.id, text, width, indent, border))
     end
   end
   for _, group in pairs(groups) do
