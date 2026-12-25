@@ -499,15 +499,13 @@ end
 ---@field symbol string
 ---@field found integer
 
---- Replaces the previous focus and brings the first range into view.
----@param win integer window ID, or 0 for the current window
+--- Finds the symbols of the ranges without changing anything.
+---@param buf integer
 ---@param ranges explore_with_ai.core.focus.Range[]
----@return explore_with_ai.core.focus.Result? result
+---@return explore_with_ai.core.focus.AppliedRange[]? applied
 ---@return explore_with_ai.core.focus.Miss? miss
-function M.apply(win, ranges)
-  local buf = vim.api.nvim_win_get_buf(win)
-  local applied, spans = {}, {}
-  -- A miss must leave the previous focus and the window untouched.
+function M.resolve(buf, ranges)
+  local applied = {}
   for i, r in ipairs(ranges) do
     local last = r["end"] or r.start
     local words = {}
@@ -520,7 +518,25 @@ function M.apply(win, ranges)
       words = matches
     end
     applied[i] = { start = r.start, ["end"] = last, words = words }
-    spans[i] = { r.start, last }
+  end
+  return applied
+end
+
+--- Replaces the previous focus and brings the first range into view.
+---@param win integer window ID, or 0 for the current window
+---@param ranges explore_with_ai.core.focus.Range[]
+---@return explore_with_ai.core.focus.Result? result
+---@return explore_with_ai.core.focus.Miss? miss
+function M.apply(win, ranges)
+  local buf = vim.api.nvim_win_get_buf(win)
+  local applied, miss = M.resolve(buf, ranges)
+  -- A miss must leave the previous focus and the window untouched.
+  if applied == nil then
+    return nil, miss
+  end
+  local spans = {}
+  for i, r in ipairs(applied) do
+    spans[i] = { r.start, r["end"] }
   end
 
   M.clear()

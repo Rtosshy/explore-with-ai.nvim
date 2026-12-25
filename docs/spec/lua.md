@@ -56,7 +56,7 @@ lua/explore_with_ai/
 - `state.win` のカーソルの位置。`line` は 1 始まり、`col` は 1 始まりのバイト位置。`word` はカーソル下の単語。
 - `symbol`：位置を囲む関数の名前。treesitter で親のノードをたどり、関数のノードの `name` から取る。パーサーがない・関数の外・名前がないときは入れない。
 - `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。
-- `annotations` / `depth` は、作るフェーズまでは `0`。
+- `annotations`：すべてのバッファの解説の数。`depth` は、作るフェーズまでは `0`。
 
 ### `read_range(file?, start, end)`
 
@@ -179,7 +179,7 @@ lua/explore_with_ai/
 5. 戻り値：`{ id, file, line, position }`
 
 - **引数**：`annotate({ line, text, position?, focus? })`。`line` は `state.win` のバッファの行。`text` は空白だけにできない。`position` は `above`（既定）か `below`。`focus` は `api.focus` の引数と同じ形。
-- **`focus` を一緒に渡したとき**：解説を描いてから `focus` を当てる（解説の高さも含めて画面に収めるため）。`focus` が失敗したら解説も消し、何も変えずにエラーを返す。
+- **`focus` を一緒に渡したとき**：先に `focus` の引数と `symbol` を確かめ、間違っていれば何も変えずにエラーを返す。その後、解説を描いてから `focus` を当てる（解説の高さも含めて画面に収めるため）。
 - **`focus` がないとき**：スクロールもカーソルも動かさない。ただし対象の行が閉じた fold の中なら、その部分だけ開く。
 - **幅**：`state.win` がそのバッファを表示していればその幅、していなければ、そのバッファを表示している最初のウィンドウの幅を使う。どこにも表示されていなければ、次に表示されたとき（`BufWinEnter`）に描く。
 - **描き直し**：`WinResized` / `VimResized` / `BufWinEnter` の autocmd で行う。登録は `setup()`。
@@ -188,14 +188,15 @@ lua/explore_with_ai/
 
 | API | 動き |
 |---|---|
-| `update_annotation({ id, text })` | テキストだけを差し替える。並び順と位置は変わらない |
+| `update_annotation({ id, text })` | テキストだけを差し替える。並び順と位置は変わらない。戻り値は `annotate` と同じ |
 | `remove_annotation({ id })` | 1 つ消す |
 | `list_annotations()` | `{ annotations = { { id, file, line, text, position } }, hidden }`。id の順。`line` は位置の extmark から取り直した、いまの行 |
 | `clear_annotations({ scope? })` | `buffer`（`state.win` のバッファ）か `all`（既定） |
 | `clear({ scope? })` | `focus` / `annotations` / `all`（既定）。MCP の `nvim_clear` と `<leader>ac` が使う |
 
+- 消す API の戻り値は `{ removed }`（消した解説の数）。
 - ない `id` は `INVALID_ARGS`（`data.arg = "id"`）。
-- 解説はバッファと一緒に消える。バッファがアンロードされたら（`:e` での読み直しも含む）、その解説は `state` からも取り除く。
+- 解説はバッファと一緒に消える。バッファがアンロードされたら、その解説は `state` からも取り除く。`:e` や `autoread` での読み直しでは残る（nvim が extmark を同じ行番号に残すため。ディスク上で行がずれていれば、解説の場所もずれる）。
 
 ### 解説を隠す（`<leader>ah`）
 
