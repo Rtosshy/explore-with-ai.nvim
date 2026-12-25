@@ -3,6 +3,7 @@
 
 ---@class explore_with_ai.state
 ---@field stack explore_with_ai.core.stack.Frame[]
+---@field view? explore_with_ai.core.view.View
 ---@field win? integer
 ---@field current? { buf: integer, ranges: explore_with_ai.core.focus.AppliedRange[] }
 ---@field annotations table<integer, explore_with_ai.state.Annotation>

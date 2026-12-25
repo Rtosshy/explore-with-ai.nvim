@@ -8,6 +8,15 @@ local nav = require("explore_with_ai.core.nav")
 local stack = require("explore_with_ai.core.stack")
 local state = require("explore_with_ai.state")
 
+local view = require("explore_with_ai.core.view")
+local window = require("explore_with_ai.view_api")
+
+local function guard_view()
+  if state.view then
+    errors.raise("VIEW_OPEN", "Close the expanded view first")
+  end
+end
+
 local function optional(value)
   if value ~= vim.NIL then
     return value
@@ -153,7 +162,24 @@ end
 ---@return table
 function M.get_location(params)
   local win = target()
-  local result = position(win)
+  local result
+  if state.view then
+    local v = state.view
+    local cursor = nvim.nvim_win_get_cursor(v.win)
+    local row = v.rows[cursor[1]]
+    local id = view.id(row)
+    result = {
+      file = display(id == 0 and v.origin.path or v.expansions[id].path),
+      line = row.lnum,
+      col = cursor[2] + 1,
+      symbol = nvim.nvim_buf_is_loaded(row.buf)
+          and nav.enclosing_function(row.buf, row.lnum, cursor[2])
+        or nil,
+      view = { id = id, depth = #row.path, expansions = vim.tbl_count(v.expansions) },
+    }
+  else
+    result = position(win)
+  end
   result.word = nvim.nvim_win_call(win, function()
     -- expand() raises E348 on an empty line.
     local ok, word = pcall(vim.fn.expand, "<cword>")
@@ -199,6 +225,9 @@ end
 ---@param params table
 ---@return table
 function M.read_range(params)
+  if optional(params.file) == nil then
+    guard_view()
+  end
   local first, last = bounds("", params)
   local win = target()
   local buf, lines, path = read_source(win, optional(params.file))
@@ -273,6 +302,7 @@ end
 ---@param params table
 ---@return table
 function M.focus(params)
+  guard_view()
   local win = target()
   return apply(win, validate_ranges(params.ranges, "ranges", win))
 end
@@ -310,6 +340,22 @@ local function settle_disk_change(buf)
   nvim.nvim_del_autocmd(id)
 end
 
+local function with_swap_choice(fn, ...)
+  -- Neovim would ask about a leftover swap file. The event ignores
+  -- buffer-local autocmds. Keep a choice made by an earlier handler: Neovim's
+  -- own one covers a file that is open in another running Neovim.
+  local id = nvim.nvim_create_autocmd("SwapExists", {
+    callback = function()
+      if vim.v.swapchoice == "" then
+        vim.v.swapchoice = "o"
+      end
+    end,
+  })
+  local ok, err = pcall(fn, ...)
+  nvim.nvim_del_autocmd(id)
+  return ok, err
+end
+
 -- Shows `buf` in the current window, loading it there if needed: a user's
 -- FileType and BufReadPost autocmds set window options and restore the cursor,
 -- which would be lost if the file were loaded anywhere else.
@@ -326,19 +372,8 @@ local function show_buffer(buf)
   if protect then
     vim.bo[old].bufhidden = "hide"
   end
-  -- Neovim would ask about a leftover swap file. The event ignores
-  -- buffer-local autocmds. Keep a choice made by an earlier handler: Neovim's
-  -- own one covers a file that is open in another running Neovim.
-  local id = nvim.nvim_create_autocmd("SwapExists", {
-    callback = function()
-      if vim.v.swapchoice == "" then
-        vim.v.swapchoice = "o"
-      end
-    end,
-  })
   -- :buffer records the jump. :hide preserves edits even with 'nohidden'.
-  local ok, err = pcall(vim.cmd, "silent hide buffer " .. buf)
-  nvim.nvim_del_autocmd(id)
+  local ok, err = with_swap_choice(vim.cmd, "silent hide buffer " .. buf)
   if protect and nvim.nvim_buf_is_valid(old) then
     vim.bo[old].bufhidden = hidden
   end
@@ -392,6 +427,7 @@ end
 ---@param params table
 ---@return table
 function M.open(params)
+  guard_view()
   local path = absolute(params.file)
   local line = optional(params.line)
   if line ~= nil then
@@ -451,6 +487,7 @@ end
 ---@param params table
 ---@return table
 function M.references(params)
+  guard_view()
   local win = target()
   local items, texts = nav.references(call_site(win, params))
   local refs = snippets(items, texts)
@@ -467,6 +504,7 @@ end
 ---@param params table
 ---@return table
 function M.step_in(params)
+  guard_view()
   local win = target()
   local buf, line, col, timeout = call_site(win, params)
   local tick = nvim.nvim_buf_get_changedtick(buf)
@@ -507,6 +545,7 @@ end
 ---@param params table
 ---@return table
 function M.step_out(params)
+  guard_view()
   local frame = state.stack[#state.stack]
   if not frame then
     errors.raise("STACK_EMPTY", "No caller to return to")
@@ -608,6 +647,7 @@ end
 ---@param params table
 ---@return table
 function M.annotate(params)
+  guard_view()
   local line = integer("line", params.line)
   local text = check_text(params.text)
   local above_or_below = default(params.position, "above")
@@ -716,6 +756,221 @@ function M.toggle_annotations()
   M.redraw_annotations()
   vim.cmd.redraw()
   return state.hidden
+end
+
+local function active_view()
+  if not state.view then
+    errors.raise("NO_VIEW", "No expanded view is open")
+  end
+  return state.view
+end
+
+---@param buf integer
+function M.forget_view(buf)
+  if state.view and state.view.buf == buf then
+    state.view = nil
+  end
+end
+
+---@return string
+function M.view_statuscolumn()
+  return view.statuscolumn(state.view and state.view.rows[vim.v.lnum], vim.v.virtnum)
+end
+
+local function check_row(row)
+  if
+    not nvim.nvim_buf_is_loaded(row.buf)
+    or nvim.nvim_buf_get_lines(row.buf, row.lnum - 1, row.lnum, false)[1] ~= row.text
+  then
+    errors.raise("VIEW_STALE", "The source line changed. Reopen the view.")
+  end
+end
+
+local function definition(row, col, symbol)
+  local timeout = integer("lsp_timeout_ms", require("explore_with_ai").config.lsp_timeout_ms)
+  local items, texts = nav.definition(row.buf, row.lnum, col, timeout)
+  if #items == 0 then
+    errors.raise("NO_DEFINITION", "No definition for " .. symbol)
+  elseif #items > 1 then
+    errors.raise(
+      "AMBIGUOUS",
+      "Multiple definitions for " .. symbol,
+      { candidates = snippets(items, texts) }
+    )
+  end
+  return items[1]
+end
+
+local function load_body(dest)
+  local buf = prepare(dest.path, dest.line)
+  if not buf then
+    buf = vim.fn.bufadd(dest.path)
+    local ok, err = with_swap_choice(vim.fn.bufload, buf)
+    if not nvim.nvim_buf_is_loaded(buf) then
+      if not ok then
+        error(err, 0)
+      end
+      unreadable(dest.path)
+    end
+  end
+  if vim.bo[buf].filetype == "" then
+    local ft = vim.filetype.match({ buf = buf })
+    if ft then
+      vim.bo[buf].filetype = ft
+    end
+  end
+  local first, last = nav.function_body(buf, dest.line, dest.col)
+  if not first then
+    errors.raise("NOT_EXPANDABLE", "Definition has no expandable function body")
+  end
+  return {
+    buf = buf,
+    path = dest.path,
+    file = filename(buf),
+    line = dest.line,
+    col = dest.col,
+    start = first,
+    total = nvim.nvim_buf_line_count(buf),
+    count = last - first + 1,
+  },
+    nvim.nvim_buf_get_lines(buf, first - 1, last, true)
+end
+
+local function root(line)
+  local win = target()
+  local origin = window.capture(win)
+  local ranges = not line
+      and state.current
+      and state.current.buf == origin.buf
+      and state.current.ranges
+    or nil
+  local base = line or (ranges and ranges[1].start) or origin.cursor[1]
+  integer("line", base, nvim.nvim_buf_line_count(origin.buf))
+  local first, last =
+    nav.function_range(origin.buf, base, base == origin.cursor[1] and origin.cursor[2] or 0)
+  local rows =
+    view.rows(origin.buf, first, nvim.nvim_buf_get_lines(origin.buf, first - 1, last, true))
+  return { origin = origin, win = win, rows = rows, expansions = {}, next_id = 1 }, ranges
+end
+
+local function check_target(v, row)
+  if
+    state.view ~= (v.buf and v or nil) or nvim.nvim_win_get_buf(v.win) ~= (v.buf or v.origin.buf)
+  then
+    errors.raise("INTERNAL", "Target changed during definition lookup")
+  end
+  check_row(row)
+end
+
+---@param params table
+---@return table
+function M.expand(params)
+  check_symbol("symbol", params.symbol)
+  local occurrence = integer("occurrence", default(params.occurrence, 1))
+  local line, id = optional(params.line), optional(params.id)
+  if line ~= nil then
+    integer("line", line)
+  end
+  if id ~= nil and id ~= 0 then
+    integer("id", id)
+    if not active_view().expansions[id] then
+      invalid("id", "unknown expansion")
+    end
+  end
+  local v, ranges = state.view, nil
+  if not v then
+    v, ranges = root(line)
+  end
+  local index, col, found = view.find(v.rows, params.symbol, occurrence, line, id, ranges)
+  if not index then
+    errors.raise(
+      "SYMBOL_NOT_FOUND",
+      "Symbol not found: " .. params.symbol,
+      { symbol = params.symbol, found = found }
+    )
+  end
+  local row = v.rows[index]
+  check_row(row)
+  local exp, first = view.existing(v, index, col)
+  if not exp then
+    local dest = definition(row, col, params.symbol)
+    check_target(v, row)
+    local lines
+    exp, lines = load_body(dest)
+    check_target(v, row)
+    exp.symbol = params.symbol
+    local indent = nvim.nvim_buf_call(row.buf, function()
+      return vim.fn.strdisplaywidth(row.text:match("^%s*"))
+    end)
+    v, first = view.insert(v, index, col, exp, lines, indent)
+    if v.buf then
+      view.draw(v)
+    else
+      window.create(v, show_buffer)
+    end
+    state.view, state.win = v, v.win
+  end
+  view.reveal(v, index, first, exp.count)
+  vim.cmd.redraw()
+  return view.result(v, exp)
+end
+
+---@param params table
+---@return table
+function M.collapse(params)
+  local v = active_view()
+  local id = integer("id", params.id)
+  local exp = v.expansions[id]
+  if not exp then
+    invalid("id", "unknown expansion")
+  end
+  local next_view, closed, index = view.collapse(v, id)
+  view.draw(next_view)
+  state.view = next_view
+  move(v.win, index, exp.call.col)
+  return { closed = closed, expansions = vim.tbl_count(next_view.expansions) }
+end
+
+---@param params table
+---@return table
+function M.view_rows(params)
+  local v = active_view()
+  return view.page(v, display(v.origin.path), integer("start", default(params.start, 1), #v.rows))
+end
+
+---@return table
+function M.close_view()
+  local v = active_view()
+  local origin = v.origin
+  local buf = origin.buf
+  if not nvim.nvim_buf_is_loaded(buf) then
+    if origin.path == "" then
+      unreadable(origin.path)
+    end
+    buf = prepare(origin.path) or vim.fn.bufadd(origin.path)
+  else
+    settle_disk_change(buf)
+  end
+  window.leave(v, show_buffer, buf)
+  window.restore(v.win, origin)
+  vim.cmd.redraw()
+  return M.get_location({})
+end
+
+--- Resolve before leaving so an ambiguous jump keeps the view intact.
+function M.jump_from_view()
+  local v = active_view()
+  local cursor = nvim.nvim_win_get_cursor(v.win)
+  local row = v.rows[cursor[1]]
+  check_row(row)
+  local dest = definition(row, cursor[2], vim.fn.expand("<cword>"))
+  local buf = prepare(dest.path, dest.line) or vim.fn.bufadd(dest.path)
+  check_target(v, row)
+  window.leave(v, show_buffer, buf)
+  vim.bo[buf].buflisted = true
+  local line = math.min(dest.line, nvim.nvim_buf_line_count(buf))
+  apply(v.win, { { start = line } })
+  move(v.win, line, dest.col)
 end
 
 return M

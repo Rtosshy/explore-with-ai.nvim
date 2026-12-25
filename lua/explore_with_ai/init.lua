@@ -30,6 +30,23 @@ local function setup_highlights()
   local function define()
     require("explore_with_ai.core.focus").define_highlights()
     require("explore_with_ai.core.annot").define_highlights()
+    local bg = vim.api.nvim_get_hl(0, { name = "Normal", link = false }).bg
+    local cursor = vim.api.nvim_get_hl(0, { name = "CursorLine", link = false })
+    for depth = 1, 5 do
+      local group = "ExploreWithAiExp" .. depth
+      local style = { link = "CursorLine" }
+      if bg then
+        local color = 0
+        local target = vim.o.background == "dark" and 255 or 0
+        for _, factor in ipairs({ 65536, 256, 1 }) do
+          local c = math.floor(bg / factor) % 256
+          color = color + math.floor(c + (target - c) * depth * 0.05 + 0.5) * factor
+        end
+        style = { bg = color, ctermbg = cursor.ctermbg }
+      end
+      vim.api.nvim_set_hl(0, group .. "Auto", style)
+      vim.api.nvim_set_hl(0, group, { default = true, link = group .. "Auto" })
+    end
   end
   define()
   local group = vim.api.nvim_create_augroup("explore_with_ai_highlights", { clear = true })
@@ -38,6 +55,20 @@ local function setup_highlights()
     group = group,
     pattern = "background",
     callback = define,
+  })
+end
+
+--- RPC users may never call setup().
+---@param buf integer
+function M.setup_view(buf)
+  setup_highlights()
+  local group = vim.api.nvim_create_augroup("explore_with_ai_view", { clear = true })
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    group = group,
+    buffer = buf,
+    callback = function()
+      require("explore_with_ai.api").forget_view(buf)
+    end,
   })
 end
 
