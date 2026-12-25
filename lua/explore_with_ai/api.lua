@@ -425,7 +425,7 @@ function M.redraw_annotations(buf)
       annot.erase(each)
       state.drawn[each] = nil
     else
-      state.drawn[each] = annot.draw(each, list, state.win)
+      state.drawn[each] = annot.draw(each, list, state.win, state.drawn[each])
     end
   end
 end
@@ -434,6 +434,9 @@ end
 ---@param buf integer
 ---@return boolean
 function M.annotations_are_stale(buf)
+  if not nvim.nvim_buf_is_loaded(buf) then
+    state.drawn[buf] = nil
+  end
   local drawn = state.drawn[buf]
   return drawn ~= nil and annot.is_stale(buf, drawn, state.win)
 end
@@ -495,6 +498,7 @@ function M.annotate(params)
     { buf = buf, extmark_id = annot.track(buf, line), text = text, position = above_or_below }
   state.win = win
   annot.open_folds(win, line)
+  annot.define_highlights() -- setup() may not have run
   M.redraw_annotations(buf)
   -- After drawing, so that the annotation's height counts for the view.
   if ranges then

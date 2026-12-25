@@ -358,6 +358,45 @@ for _, cursor in ipairs({ 1, 3 }) do
   end
 end
 
+T["an annotation above line 1 is visible again after a jump to the top"] = function()
+  child.lua([[a.nvim_buf_set_lines(0, 0, -1, false, vim.fn["repeat"]({ "x" }, 100))]])
+  call("annotate", { line = 1, text = "a\nb" })
+  child.type_keys("G")
+  eq(child.fn.line("w0") > 1, true)
+  child.type_keys("gg")
+  eq(vim.list_slice(screen(), 1, 3), { "▍ a", "▍ b", "x" })
+  child.type_keys("<C-e>")
+  eq(vim.list_slice(screen(), 1, 2), { "▍ b", "x" })
+end
+
+T["editing does not undo the user's scrolling at the top"] = function()
+  call("annotate", { line = 1, text = "a\nb" })
+  child.type_keys("<C-e>", "<C-e>")
+  child.api.nvim_buf_set_lines(0, 2, 2, false, { "new" })
+  eq(screen(), { "one", "  two", "new", "three", "four" })
+end
+
+T["an annotation above line 1 survives a change of the window height"] = function()
+  call("annotate", { line = 1, text = "a" })
+  child.cmd("copen")
+  child.cmd("cclose")
+  eq(screen()[1], "▍ a")
+end
+
+T["the indent follows 'tabstop'"] = function()
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { "one", "\ttwo" })
+  call("annotate", { line = 2, text = "note" })
+  child.bo.tabstop = 4
+  eq(screen(), { "one", "    ▍ note", "    two" })
+end
+
+T["the redraw check forgets a wiped buffer"] = function()
+  child.lua("buf = a.nvim_get_current_buf()")
+  call("annotate", { line = 1, text = "note" })
+  child.cmd("bwipeout! | redraw")
+  eq(child.lua_get("state.drawn[buf] == nil"), true)
+end
+
 T["the width follows the window that is left"] = function()
   call("annotate", { line = 2, text = ("x"):rep(50) })
   child.cmd("20vsplit")

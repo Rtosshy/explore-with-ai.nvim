@@ -109,7 +109,7 @@ end
 --- Virtual lines above line 1 stay hidden while line 1 is at the top of the
 --- window, unless 'topfill' makes room for them.
 ---@param win integer
-local function show_above_first_line(win)
+function M.show_above_first_line(win)
   vim.api.nvim_win_call(win, function()
     local view = vim.fn.winsaveview()
     if view.topline ~= 1 then
@@ -148,6 +148,14 @@ end
 ---@class explore_with_ai.core.annot.Drawn
 ---@field tick? integer
 ---@field width? integer nil when no window showed the buffer
+---@field tabs? string the options that decide how wide a tab in the indent is
+---@field above_first? integer virtual lines above line 1
+
+---@param buf integer
+---@return string
+local function tab_options(buf)
+  return vim.bo[buf].tabstop .. ":" .. vim.bo[buf].vartabstop
+end
 
 --- Whether a buffer has to be drawn again: its text changed, or the room for
 --- text did, which also happens when a sign or number column appears.
@@ -158,21 +166,25 @@ end
 function M.is_stale(buf, drawn, preferred)
   local _, width = choose_window(buf, preferred)
   return width ~= nil
-    and (width ~= drawn.width or vim.api.nvim_buf_get_changedtick(buf) ~= drawn.tick)
+    and (
+      width ~= drawn.width
+      or vim.api.nvim_buf_get_changedtick(buf) ~= drawn.tick
+      or tab_options(buf) ~= drawn.tabs
+    )
 end
 
 --- Redraws the annotations of a buffer. Draws nothing while no window shows it.
 ---@param buf integer
 ---@param items explore_with_ai.core.annot.Item[] all of the buffer's, in the order to show them
 ---@param preferred? integer the window whose width counts, if it shows the buffer
+---@param previous? explore_with_ai.core.annot.Drawn
 ---@return explore_with_ai.core.annot.Drawn
-function M.draw(buf, items, preferred)
+function M.draw(buf, items, preferred, previous)
   M.erase(buf)
   local win, width, wins = choose_window(buf, preferred)
   if win == nil or #items == 0 then
     return {}
   end
-  M.define_highlights()
 
   -- Neovim does not keep the order of several virt_lines extmarks on one line,
   -- so one extmark per line and position holds all of them.
@@ -194,12 +206,19 @@ function M.draw(buf, items, preferred)
       virt_lines_above = group.above,
     })
   end
-  if groups["1above"] then
+  local above_first = groups["1above"] and #groups["1above"].rows or 0
+  -- Not on every drawing: the user may have scrolled those lines away.
+  if above_first > 0 and above_first ~= (previous or {}).above_first then
     for _, shown in ipairs(wins) do
-      show_above_first_line(shown)
+      M.show_above_first_line(shown)
     end
   end
-  return { tick = vim.api.nvim_buf_get_changedtick(buf), width = width }
+  return {
+    tick = vim.api.nvim_buf_get_changedtick(buf),
+    width = width,
+    tabs = tab_options(buf),
+    above_first = above_first,
+  }
 end
 
 return M
