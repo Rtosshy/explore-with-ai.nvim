@@ -178,24 +178,26 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 ### `nvim_expand` — 呼び出し先をその場に展開する
 
 ```json
-{ "symbol": "string", "line": "integer?", "occurrence": "integer?", "layout": "replace | split ?" }
+{ "symbol": "string", "line": "integer?", "occurrence": "integer?", "id": "integer?" }
 ```
-- まだビューがなければ、フォーカス範囲（なければカーソルを含む関数）を元にビューを作り、そこで展開する。
-- ビューがすでにあるときは、`line` は **ビューの行番号ではなく、元のファイルの行番号** で指定する。AI はビュー独自の行番号を知らないため。同じ元の行がビュー内に複数ある場合は、いちばん深い展開の中のものを選ぶ。
+- まだビューがなければ、読んでいる関数を元にビューを作り、そこで展開する。
+- `line` は **元のファイルの行番号**。AI はビュー独自の行番号を知らないため。`id` で、どの展開の中を探すかを絞れる（0 は元のコード）。
 - dispatch：`expand`
-- 結果：展開した関数のコード（`nvim_step_in` と同じ形）と、展開の id・深さ。
+- 結果：`expanded [2] doPrintln at fmt/print.go:1201 (depth 2)`、続けて中身のコード（`nvim_step_in` と同じ形）。
 
 ### `nvim_collapse` / `nvim_view_rows` / `nvim_close_view`
 
 - `nvim_collapse { id }` → `collapse`
-- `nvim_view_rows {}` → `view_rows`。ビューの中身を、深さ付きのツリーとしてテキストで返す。
+- `nvim_view_rows { start? }` → `view_rows`。ビューの中身を、深さ付きのツリーとしてテキストで返す。`│` の数が深さ。
   ```
   306│func Println(a ...any) (n int, err error) {
   307│	return Fprintln(os.Stdout, a...)
-     ┌ [1] Fprintln  print.go:295
-  296│	│ p := newPrinter()
+     ┌─ [1] Fprintln  print.go:295
+  296││ 	p := newPrinter()
   ```
-- `nvim_close_view {}` → `close_view`
+- `nvim_close_view {}` → `close_view`。結果は `nvim_where` と同じ形。
+
+エラー `NO_VIEW` / `VIEW_OPEN` / `VIEW_STALE` / `NOT_EXPANDABLE` にも、次にすることのヒントを付ける。
 
 ### 管理系
 
