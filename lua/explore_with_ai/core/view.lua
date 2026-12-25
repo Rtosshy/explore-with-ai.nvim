@@ -15,6 +15,7 @@ local utf8 = require("explore_with_ai.core.text").utf8
 ---@class explore_with_ai.core.view.View
 ---@field win integer
 ---@field buf integer
+---@field layout "replace"|"split"
 ---@field origin table
 ---@field rows explore_with_ai.core.view.Row[]
 ---@field expansions table<integer, table>
