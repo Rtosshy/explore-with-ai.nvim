@@ -6,6 +6,7 @@
 ---@field ranges explore_with_ai.core.focus.AppliedRange[]
 ---@field lines integer[] line highlight IDs
 ---@field undo_state integer the changenr() that `ranges` belong to
+---@field last_state integer the newest undo state seen, to tell new edits from undos
 ---@field saved table<integer, explore_with_ai.core.focus.AppliedRange[]> ranges by undo state
 ---@field pending? boolean
 
