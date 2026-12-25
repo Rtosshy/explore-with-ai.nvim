@@ -192,7 +192,7 @@ lua/explore_with_ai/
      - 幅に収まらない行は、収まる範囲の最後の空白で折り返し、折り返した所の空白は捨てる。空白がなければ文字の間で切る。日本語の文字の前後は、空白がなくても折り返してよい。
      - 結合文字や絵文字の組は途中で切らない。1 文字だけで幅を超えるときは、その 1 文字を 1 行にする。
      - 行の先頭の空白（箇条書きの字下げなど）は残す。字下げの後に 1 文字も入らない幅なら、字下げを捨てる。タブは空白 4 つに置き換える（仮想行ではタブの幅が決まらないため）。
-2. 各行の先頭に、対象行のインデント（表示幅）ぶんの空白と、目印 `▍ ` を付ける。折り返しの幅は、その分を引いたもの。引いた残りが 20 マスより狭くなるなら、インデントを減らす。
+2. 対象行のインデント（表示幅）に揃えて、枠で囲む（下の「解説の枠」）。
 3. 位置だけを追う extmark（名前空間 `explore_with_ai_annot`）を対象行に置き、`state.annotations[id]` に保存する。`id` は 1 からの連番で、消しても使い回さない。
 4. **描く**：表示用の名前空間（`explore_with_ai_annot_view`）に、**行と `position` の組ごとに 1 つ** の extmark を置き、その行の解説を id の順（付けた順）に全部入れる。
    - 解説ごとに `virt_lines` の extmark を置くと、同じ行での並びが決まらない（nvim v0.12.7 で確認。`priority` を付けても決まらない）。
@@ -203,9 +203,26 @@ lua/explore_with_ai/
 - **`focus` を一緒に渡したとき**：先に `focus` の引数と `symbol` を確かめ、間違っていれば何も変えずにエラーを返す。その後、解説を描いてから `focus` を当てる（解説の高さも含めて画面に収めるため）。
 - **`focus` がないとき**：スクロールもカーソルも動かさない。ただし対象の行が閉じた fold の中なら、その部分だけ開く。
 - **幅**：`state.win` がそのバッファを表示していればその幅、していなければ、そのバッファを表示している最初のウィンドウの幅を使う。どこにも表示されていなければ、次に表示されたとき（`BufWinEnter`）に描く。
-- **描き直し**：画面の更新のたびに（decoration provider の `on_end`）、最後に描いたときの `changedtick` と本文の幅（`textoff` を引いたもの）を比べ、違えば `vim.schedule` で描き直す。登録は `setup()`。
+- **描き直し**：画面の更新のたびに（decoration provider の `on_end`）、最後に描いたときの `changedtick`・本文の幅（`textoff` を引いたもの）・罫線の選び方（`winborder` やカラースキームで変わる）を比べ、違えば `vim.schedule` で描き直す。登録は `setup()`。
   - ウィンドウの幅だけでなく、LSP などの sign 列や行番号の列が後から現れたとき、行の削除で 2 つの解説が同じ行に集まったときも、これで直る（どれも `WinResized` では分からない）。
   - `BufWinEnter` でも描き直す（そのあとに nvim が `topfill` を 0 に戻すので、やはり `vim.schedule` で遅らせる）。
+
+### 解説の枠
+
+- **幅**：本文の幅は、ウィンドウの本文の幅からインデントと枠（左右の罫線と余白で 4 マス）を引いたもので、最大 80 マス。20 マスより狭くなるなら、インデントを減らす。枠は、折り返した本文のいちばん長い行（見出しのほうが長ければ見出し）に合わせて縮める。各行は空白で埋め、右の罫線を揃える。
+- **見出し**：上の罫線の中に ` AI <id> ` を出す（`╭─ AI 1 ───╮`）。
+- **罫線**：描くたびに `winborder` を見て決める。
+
+  | `winborder` | 描き方 |
+  |---|---|
+  | `rounded` / `single` / `double` / `bold` | その罫線 |
+  | 8 文字のリスト | その文字（左上から時計回り） |
+  | `solid` | 罫線の代わりに空白 |
+  | 空 / `none` / `shadow` | 上下左右の罫線なし。見出しの行と本文の行だけを、左右に余白を 1 マスずつ付けて背景色で見せる |
+
+- **背景で見分けられないとき**：罫線が見えない描き方（`solid` と「罫線なし」）で、`ExploreWithAiAnnotation` に `bg` がないか、`Normal` の `bg` と同じなら、`rounded` にする。
+- **枠を描けないとき**：インデントを 0 にしても本文が 20 マスに満たない狭いウィンドウと、罫線の文字が 1 マスでない設定（`ambiwidth=double` など）では、枠と見出しを付けず、各行の先頭に目印 `▍ ` を付ける。折り返しの幅は、インデントと目印を引いたもの。引いた残りが 20 マスより狭くなるなら、インデントを減らす。
+- 同じ行に複数の解説があれば、枠を id の順に縦に並べる。
 
 ### 解説の管理
 
@@ -360,8 +377,10 @@ view = {
 |---|---|---|
 | `ExploreWithAiFocusLine` | フォーカス範囲の行の背景 | `Normal` の `bg` を少しだけ明るく（ライトテーマなら暗く）した色を計算する。`CursorLine` と同じ色にならないようにずらす。cterm の色は `CursorLine` のものを写す。`Normal` に `bg` がない（透過の端末など）ときは `CursorLine` にリンク |
 | `ExploreWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字（cterm の色も付ける） |
-| `ExploreWithAiAnnotation` | 解説 | 緑系のイタリック。`background` に合わせて明るさを変える（`ExploreWithAiFocusLineAuto` と同じやり方で、内部用のグループにリンクする） |
-| `ExploreWithAiAnnotationSign` | 解説の先頭の目印（`▍`） | `DiagnosticInfo` にリンク |
+| `ExploreWithAiAnnotation` | 解説の本文と、枠の中の背景 | `NormalFloat` にリンク |
+| `ExploreWithAiAnnotationBorder` | 解説の枠 | `FloatBorder` にリンク |
+| `ExploreWithAiAnnotationTitle` | 解説の見出し（`AI 1`） | `FloatTitle` にリンク |
+| `ExploreWithAiAnnotationSign` | 枠を描けないときの目印（`▍`） | `DiagnosticInfo` にリンク |
 | `ExploreWithAiExp1` 〜 `ExploreWithAiExp5` | 展開した行の背景。深さごと | `Normal` の `bg` から、深さごとに少しずつずらした色。`Normal` に `bg` がなければ `CursorLine` にリンク |
 
 カラースキームを切り替えても消えないように、`ColorScheme` と `OptionSet background` の autocmd で定義し直す（カラースキームを指定していないと、`background` を変えても `ColorScheme` は発火しない）。`ExploreWithAiFocusLine` の色もここで計算し直す。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
