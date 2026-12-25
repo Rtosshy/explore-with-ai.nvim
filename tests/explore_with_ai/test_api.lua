@@ -621,6 +621,63 @@ for name, case in pairs({
   end
 end
 
+for name, case in pairs({
+  ["joining the focused line"] = { 2, 2, { "2GJ" } },
+  ["joining the focused line to the one above"] = { 3, 3, { "2GJ" } },
+  ["deleting and then typing several lines"] = { 3, 3, { "3Gdd", "oa\rb" } },
+  ["a macro of several edits"] = { 3, 4, { "ggOx\27jjdd" } },
+}) do
+  T["undo and redo restore the focus after " .. name] = function()
+    child.lua(
+      [[
+        local first, last, edits = ...
+        a.nvim_buf_set_lines(0,0,-1,true,{"1","2","3","4","5","6"})
+        vim.o.undolevels=vim.o.undolevels
+        api.focus({ranges={{start=first,["end"]=last}}})
+        ranges=function() return api.get_location({}).focus.ranges end
+      ]],
+      case
+    )
+    for _, edit in ipairs(case[3]) do
+      child.lua([[vim.cmd("normal! " .. ...); vim.o.undolevels=vim.o.undolevels]], { edit })
+    end
+    local after = child.lua_get("ranges()")
+    child.cmd("silent undo " .. child.lua_get("vim.fn.changenr()") - #case[3])
+    eq(child.lua_get("ranges()"), { { start = case[1], ["end"] = case[2] } })
+    child.lua([[vim.cmd("silent undo " .. vim.fn.undotree().seq_last)]])
+    eq(child.lua_get("ranges()"), after)
+  end
+end
+
+T["several undos or redos at once restore the focus"] = function()
+  child.lua([[
+    function block() vim.o.undolevels=vim.o.undolevels end
+    a.nvim_buf_set_lines(0,0,-1,true,{"1","2","3","4"})
+    block()
+    vim.cmd("normal! Gox")
+    block()
+    api.focus({ranges={{start=3}}})
+    vim.cmd("normal! ggOa")
+    block()
+    vim.cmd("normal! ggOb")
+    block()
+  ]])
+  local line = "api.get_location({}).focus.ranges[1].start"
+  eq(child.lua_get(line), 5)
+  for _ = 1, 2 do
+    child.type_keys("2u")
+    eq(child.lua_get(line), 3)
+    child.type_keys("2<C-r>")
+    eq(child.lua_get(line), 5)
+  end
+  -- Past the state in which the focus was set.
+  child.type_keys("3u")
+  child.type_keys("3<C-r>")
+  eq(child.lua_get(line), 5)
+  child.type_keys("2u")
+  eq(child.lua_get(line), 3)
+end
+
 T["a reload while the focus is elsewhere does not track the buffer twice"] = function()
   child.lua([[
     vim.o.autoread=true
@@ -680,7 +737,7 @@ T["open rejects a switch before adding a buffer or changing focus"] = function()
     before = snapshot()
     rpc.dispatch("open",{file=path .. ".other"})
   ]])
-  eq(child.lua_get("snapshot()"), child.lua_get("before"))
+  eq(child.lua_get("vim.deep_equal(snapshot(), before)"), true)
   eq(child.lua_get([[vim.fn.bufnr(path .. ".other")]]), -1)
 end
 
