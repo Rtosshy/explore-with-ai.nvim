@@ -71,7 +71,9 @@ lua/read_with_ai/
    - **1 つでも見つからなければ（`occurrence` が見つかった数より大きい場合も）、何も描かずに失敗を返す**。`api` は `SYMBOL_NOT_FOUND` にし、見つかった数を `data` に入れる。
 2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`read_with_ai_focus` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。
 3. **ハイライトグループを定義する**（`define_highlights()`、`default = true`）。`setup()` を通らずに呼ばれても色が付くようにするため、毎回呼ぶ。
-4. **行を描く**：重なっている範囲は 1 つにまとめ、範囲ごとに `end_row` 付きの extmark を 1 個置き、`line_hl_group = "ReadWithAiFocusLine"` を付ける。
+4. **行を描く**：重なっている範囲と隣り合う範囲は 1 つにまとめ、範囲ごとに extmark を 1 個置き、`hl_group = "ReadWithAiFocusLine"` と `hl_eol = true` を付ける。
+   - `line_hl_group` は使わない。priority に関係なく、`hl_group` で付けた単語の強調より上に来て、単語の色を消してしまう。
+   - extmark の終わりは、範囲の最後の行の**次の行の先頭**（0 始まりで `end_row = end`, `end_col = 0`）にする。`hl_eol` は、extmark の中に行末を含む行だけを行末より右まで塗るため。範囲がバッファの最後の行で終わっても、この位置はバッファの終わりとして受け付けられる。
 5. **単語を描く**：見つかった位置に `hl_group = "ReadWithAiFocusWord"` を付ける。
 6. **表示位置とカーソル**：最初の範囲だけを見て決める。
    - 最初の範囲が閉じた fold の中にあれば、`zv` でその部分だけ開く。
@@ -184,6 +186,8 @@ state = {
 ## 検証済みのこと（nvim v0.12.7 で確認）
 
 - extmark（`line_hl_group` / `virt_lines`）を付けても `&modified` は立たず、undo 履歴も増えない。
+- `line_hl_group` は priority に関係なく、同じ行の `hl_group` の背景色より上に表示される（priority 200 の `line_hl_group` が、priority 210 の `hl_group` を隠す）。
+- `hl_group` + `hl_eol = true` の extmark は、終わりが次の行の先頭（`end_col = 0`）なら、空の行も含めて範囲の各行を行末より右まで塗る。終わりが最後の行の行末だと、その行は行末より右が塗られない。
 - `virt_lines` は自動で折り返されない。200 文字の解説も、80 列のウィンドウで 1 行のまま表示される。
 - `virt_lines_above` を 1 行目に付けた場合、`topfill` を設定しないと表示されない。
 - 閉じた fold の中の行に付けた `virt_lines` は表示されない（高さに数えられない）。
