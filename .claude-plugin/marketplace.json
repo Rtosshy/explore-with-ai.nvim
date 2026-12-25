@@ -1,0 +1,14 @@
+{
+  "name": "explore-with-ai",
+  "description": "Claude Code integration for explore-with-ai.nvim.",
+  "owner": {
+    "name": "Rtosshy"
+  },
+  "plugins": [
+    {
+      "name": "explore-with-ai",
+      "source": "./",
+      "description": "Explore code with Claude as it opens files and highlights relevant lines in Neovim."
+    }
+  ]
+}
