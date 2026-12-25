@@ -284,7 +284,7 @@ handleTool(name, args) -> CallToolResult
     result = dispatch(spec.method, spec.toParams(args))
     if result is ToolError:
         return { isError: true, content: [text(formatError(result))] }
-    return { content: [text(spec.format(result))], structuredContent: result }
+    return { content: [text(spec.format(result))] }
 
 // --- 整形 ---
 （Go では format.Code / Location.String / format.Error / format.NextHint。以下は擬似コードでの名前）
