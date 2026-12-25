@@ -91,15 +91,32 @@ func candidates(dir, cwd string, probe func(int) error) ([]Entry, error) {
 }
 
 func contains(dir, current string) bool {
-	base, err := resolveDir(dir)
-	if err != nil {
+	base, err := os.Stat(dir)
+	if err != nil || !base.IsDir() {
 		return false
 	}
-	rel, err := filepath.Rel(base, current)
-	return err == nil && filepath.IsLocal(rel)
+	// Symlink resolution can leave different spellings on case-insensitive volumes.
+	for {
+		info, err := os.Stat(current)
+		if err == nil && os.SameFile(base, info) {
+			return true
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return false
+		}
+		current = parent
+	}
 }
 
 func readEntry(path string) (Entry, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Entry{}, fmt.Errorf("checking entry: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return Entry{}, errors.New("registry entry is not a regular file")
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Entry{}, fmt.Errorf("reading entry: %w", err)
@@ -114,7 +131,7 @@ func readEntry(path string) (Entry, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Entry{}, fmt.Errorf("decoding entry: %w", err)
 	}
-	if raw.Socket == "" || raw.PID <= 0 || raw.CWD == "" || raw.UpdatedAt == nil {
+	if raw.Socket == "" || raw.PID <= 0 || !filepath.IsAbs(raw.CWD) || raw.UpdatedAt == nil {
 		return Entry{}, errors.New("missing or invalid registry fields")
 	}
 	return Entry{Socket: raw.Socket, PID: int(raw.PID), CWD: raw.CWD, UpdatedAt: *raw.UpdatedAt}, nil

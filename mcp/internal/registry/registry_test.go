@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestDefaultDirXDG(t *testing.T) {
@@ -85,7 +87,7 @@ func TestInvalidFieldsNeverReachLivenessCheck(t *testing.T) {
 		values []any
 	}{
 		{"socket", []any{"", nil, 12}},
-		{"cwd", []any{"", nil, true}},
+		{"cwd", []any{"", ".", nil, true}},
 		{"pid", []any{nil, "1", 0, -1, 1.5, 2147483648, 4294967295}},
 		{"updated_at", []any{nil, "1", false}},
 	} {
@@ -265,4 +267,59 @@ func TestCandidatesRelativeCallerCWD(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	checkCandidates(t, dir, ".", register(t, dir, dir, 1, 1))
+}
+
+func TestCandidatesSkipFIFO(t *testing.T) {
+	dir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(dir, "1.json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := register(t, dir, dir, os.Getpid(), 1)
+	var got []Entry
+	var err error
+	done := make(chan struct{})
+	go func() {
+		got, err = Candidates(dir, dir)
+		close(done)
+	}()
+	select {
+	case <-done:
+		if err != nil || !slices.Equal(got, []Entry{want}) {
+			t.Fatalf("got %+v, %v; want [%+v], nil", got, err, want)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Candidates blocked on FIFO")
+	}
+}
+
+func TestCandidatesFollowRegistrySymlink(t *testing.T) {
+	dir, target := t.TempDir(), t.TempDir()
+	want := register(t, target, dir, 1, 1)
+	symlink(t, filepath.Join(target, "1.json"), filepath.Join(dir, "1.json"))
+	checkCandidates(t, dir, dir, want)
+}
+
+func TestCandidatesCaseInsensitiveAncestor(t *testing.T) {
+	dir := t.TempDir()
+	project := subdir(t, dir, "Project")
+	alias := filepath.Join(dir, "project")
+	if _, err := os.Stat(alias); errors.Is(err, os.ErrNotExist) {
+		t.Skip("case-sensitive volume")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	checkCandidates(t, dir, subdir(t, project, "child"), register(t, dir, alias, 1, 1))
+}
+
+func TestCandidatesReapedProcess(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	register(t, dir, dir, cmd.ProcessState.Pid(), 1)
+	got, err := Candidates(dir, dir)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("got %+v, %v; want no matches and no error", got, err)
+	}
 }
