@@ -107,7 +107,7 @@ func TestAnnotate(t *testing.T) {
 }
 
 func TestHiddenAnnotations(t *testing.T) {
-	for name, render := range map[string]func(_, _ map[string]any) string{"annotate": Annotate, "list": AnnotationList} {
+	for name, render := range map[string]func(_, _ map[string]any) string{"annotate": Annotate, "list": AnnotationList, "update": AnnotationUpdate} {
 		t.Run(name, func(t *testing.T) {
 			got := render(nil, fields{"hidden": true})
 			if !strings.Contains(got, "user has hidden annotations") || !strings.Contains(got, "Do not ask the user to look") {
