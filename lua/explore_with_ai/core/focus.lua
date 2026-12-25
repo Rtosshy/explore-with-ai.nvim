@@ -539,6 +539,23 @@ end
 
 -- Map the inclusive endpoints separately. Insertions at either edge stay outside.
 local function update(current, first, old, new)
+  if old == new then
+    return
+  end
+  -- Undo reports the reverse change. Computing from it would not bring back a
+  -- range that shrank when its lines were deleted.
+  local last = current.history[#current.history]
+  if last and last.first == first and last.old == new and last.new == old then
+    current.ranges = table.remove(current.history).ranges
+    return
+  end
+  table.insert(
+    current.history,
+    { first = first, old = old, new = new, ranges = vim.deepcopy(current.ranges) }
+  )
+  if #current.history > 100 then
+    table.remove(current.history, 1)
+  end
   local total = vim.api.nvim_buf_line_count(current.buf)
   for _, r in ipairs(current.ranges) do
     if r.start > old then
@@ -559,17 +576,9 @@ local function attach(buf)
   if state.focus_attached[buf] then
     return
   end
-  local function changed(_, _, _, first, old, new)
+  local function redraw_soon()
     local current = state.current
-    if not current or current.buf ~= buf then
-      -- Lua callbacks detach by returning true on the next event.
-      state.focus_attached[buf] = nil
-      return true
-    end
-    if first then
-      update(current, first, old, new)
-    end
-    if current.pending then
+    if not current or current.buf ~= buf or current.pending then
       return
     end
     current.pending = true
@@ -586,12 +595,26 @@ local function attach(buf)
       draw(current)
     end)
   end
+  local function changed(_, _, _, first, old, new)
+    local current = state.current
+    if not current or current.buf ~= buf then
+      state.focus_attached[buf] = nil
+      return true -- detaches; other callbacks cannot
+    end
+    update(current, first, old, new)
+    redraw_soon()
+  end
   state.focus_attached[buf] = vim.api.nvim_buf_attach(buf, false, {
     on_lines = changed,
-    on_reload = changed,
+    on_reload = function()
+      if state.current and state.current.buf == buf then
+        state.current.history = {}
+      end
+      redraw_soon()
+    end,
     on_detach = function()
       state.focus_attached[buf] = nil
-      changed()
+      redraw_soon()
     end,
   })
 end
@@ -633,7 +656,7 @@ function M.apply(win, ranges)
   end
   M.clear()
   M.define_highlights()
-  local current = { buf = buf, ranges = vim.deepcopy(applied), lines = {} }
+  local current = { buf = buf, ranges = vim.deepcopy(applied), lines = {}, history = {} }
   state.current = current
   attach(buf)
   draw(current)

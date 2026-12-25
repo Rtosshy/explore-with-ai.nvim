@@ -55,7 +55,7 @@ lua/explore_with_ai/
 
 - `state.win` のカーソルの位置。`line` は 1 始まり、`col` は 1 始まりのバイト位置。`word` はカーソル下の単語。
 - `symbol`：位置を囲む関数の名前。treesitter で親のノードをたどり、関数のノードの `name` から取る。パーサーがない・関数の外・名前がないときは入れない。
-- `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。範囲はバッファの編集（`nvim_buf_attach` の `on_lines`）に合わせて更新するので、上に行が増減しても今の行番号になる。行を同じ数の行で置き換えた（`gcc` など）ときは動かない。範囲の行がすべて消えたら、残っているいちばん近い行になる。
+- `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。範囲はバッファの編集（`nvim_buf_attach` の `on_lines`）に合わせて更新するので、上に行が増減しても今の行番号になる。行を同じ数の行で置き換えた（`gcc` など）ときは動かない。範囲の行がすべて消えたら、残っているいちばん近い行になる。undo すれば元の範囲に戻る。
 - `annotations`：すべてのバッファの解説の数。`depth` は、作るフェーズまでは `0`。
 
 ### `read_range(file?, start, end)`
@@ -114,7 +114,7 @@ lua/explore_with_ai/
    - `occurrence` を省略すると、範囲の中で見つかったものを全部強調する。`occurrence = n` なら上から n 番目だけ。
    - 行をまたぐ `symbol` には対応しない。
    - **1 つでも見つからなければ（`occurrence` が見つかった数より大きい場合も）、何も描かずに失敗を返す**。`api` は `SYMBOL_NOT_FOUND` にし、見つかった数を `data` に入れる。
-2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`explore_with_ai_focus` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。範囲ごとに今の行を追う extmark（名前空間 `explore_with_ai_focus_ranges`）も一緒に消す。
+2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`explore_with_ai_focus` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。
 3. **ハイライトグループを定義する**（`define_highlights()`、`default = true`）。`setup()` を通らずに呼ばれても色が付くようにするため、毎回呼ぶ。
 4. **行を描く**：重なっている範囲と隣り合う範囲は 1 つにまとめ、範囲ごとに extmark を 1 個置き、`hl_group = "ExploreWithAiFocusLine"` と `hl_eol = true` を付ける。
    - `line_hl_group` は使わない。priority に関係なく、`hl_group` で付けた単語の強調より上に来て、単語の色を消してしまう。
@@ -286,7 +286,7 @@ view = {
 state = {
   win = nil,             -- AI が操作するウィンドウ
   stack = {},            -- step_in の履歴: { file, line, col, range }
-  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } }, lines }。lines は行のハイライトの extmark の id
+  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } }, lines, history }。lines は行のハイライトの extmark の id、history は undo で範囲を戻すための控え
   focus_attached = {},   -- buf -> 編集の通知を受け取っているか
   annotations = {},      -- id -> { buf, extmark_id, text, position }
   next_annotation = 1,   -- 次の解説の id

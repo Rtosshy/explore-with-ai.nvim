@@ -592,6 +592,51 @@ T["get_location keeps the focus through replacement and undo"] = function()
   eq(child.api.nvim_buf_get_lines(0, 1, 2, true), { "  return 1" })
 end
 
+for name, case in pairs({
+  ["a single line"] = { 3, 3, 3 },
+  ["the first line"] = { 2, 4, 2 },
+  ["the last line"] = { 2, 4, 4 },
+}) do
+  T["undo brings the focus back after deleting " .. name] = function()
+    child.lua(
+      [[
+        local first, last, line = ...
+        a.nvim_buf_set_lines(0,0,-1,true,{"1","2","3","4","5","6"})
+        local function close_undo_block() vim.o.undolevels=vim.o.undolevels end
+        close_undo_block()
+        api.focus({ranges={{start=first,["end"]=last}}})
+        a.nvim_win_set_cursor(0,{line,0})
+        vim.cmd("normal! dd")
+        close_undo_block()
+        vim.cmd("normal! ggOabove")
+        vim.cmd("normal! u")
+        vim.cmd("normal! u")
+      ]],
+      case
+    )
+    eq(
+      child.lua_get("api.get_location({}).focus.ranges"),
+      { { start = case[1], ["end"] = case[2] } }
+    )
+  end
+end
+
+T["a reload while the focus is elsewhere does not track the buffer twice"] = function()
+  child.lua([[
+    vim.o.autoread=true
+    local one, two = vim.fn.tempname(), vim.fn.tempname()
+    vim.fn.writefile({"1","2","3","4","5"},one)
+    vim.fn.writefile({"x"},two)
+    api.open({file=one,line=3})
+    api.open({file=two,line=1})
+    vim.fn.writefile({"1","2","3","4","5","6"},one)
+    vim.uv.fs_utime(one,1,1)
+    api.open({file=one,line=3})
+    a.nvim_buf_set_lines(0,0,0,true,{"above"})
+  ]])
+  eq(child.lua_get("api.get_location({}).focus.ranges"), { { start = 4, ["end"] = 4 } })
+end
+
 T["get_location clamps the focus after a shorter reload"] = function()
   child.lua([[
     api.open({file=path,line=3})
