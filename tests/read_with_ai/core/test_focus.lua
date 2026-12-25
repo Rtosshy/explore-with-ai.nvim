@@ -427,6 +427,21 @@ T["_topline()"]["counts lines that take several rows"] = function()
   eq(child.lua_get([[focus._topline(50, 4, 20, function(l) return (50 - l) * 3 end)]]), 48)
 end
 
+T["_topline()"]["steps over a closed fold in one call"] = function()
+  eq(
+    child.lua([[
+    local calls = {}
+    local top = focus._topline(10003, 4, 8, function(line)
+      calls[#calls + 1] = line
+      if line == 10002 then return 1, 2 end
+      return 2
+    end)
+    return { top, calls }
+  ]]),
+    { 1, { 10002, 1 } }
+  )
+end
+
 -- Attaches `n` virtual lines to line `lnum`.
 local function add_virt_lines(lnum, n, above)
   child.lua(
@@ -715,6 +730,108 @@ T["_show()"]["moves off center when no cursor position works there"] = function(
   child.lua("focus._show(0, 50, 58)")
   child.cmd("redraw")
   eq(child.lua_get("focus._is_visible(50, 58)"), true)
+end
+
+-- Two spare rows put the center one line above the range. With the notes
+-- after its first line, 'scrolljump' overshoots unless the range starts at the top.
+local function prepare_lower_topline(first, spare)
+  fill_buffer(first + 50)
+  child.o.scrolloff = 3
+  child.o.scrolljump = 10
+  add_virt_lines(first, win_height() - 3 - (spare or 2), false)
+  child.api.nvim_win_set_cursor(0, { 1, 0 })
+end
+
+T["_show()"]["finds a working topline below center"] = function()
+  prepare_lower_topline(50)
+  child.lua("focus._show(0, 50, 52)")
+  eq(view(), { 50, 51, 0 })
+  eq(child.lua_get("focus._is_visible(50, 52)"), true)
+end
+
+T["_show()"]["moves below a centered fold without opening it"] = function()
+  prepare_lower_topline(10050)
+  child.cmd("set foldmethod=manual | 50,10049fold")
+  child.lua("focus._show(0, 10050, 10052)")
+  eq(view(), { 10050, 10051, 0 })
+  eq(child.lua_get("focus._is_visible(10050, 10052)"), true)
+  eq(child.fn.foldclosed(10049), 50)
+end
+
+local function show_after_fold(size)
+  child.cmd("enew! | set foldmethod=manual foldminlines=0 scrolloff=4 scrolljump=4")
+  local first = 51 + size
+  fill_buffer(first + 50)
+  child.cmd(("50,%dfold"):format(first - 2))
+  eq(child.fn.foldclosed(first - 2), 50)
+  add_virt_lines(first, win_height() - 7, false)
+  child.lua("local first = ...; focus._show(0, first, first + 2)", { first })
+  return view()[1]
+end
+
+T["_show()"]["prefers one step below the centered fold to two above"] = function()
+  eq(show_after_fold(10), 60)
+end
+
+T["_show()"]["keeps the same offset from the range for any fold size"] = function()
+  for _, size in ipairs({ 1, 10, 1000 }) do
+    eq(show_after_fold(size) - (51 + size), -1)
+  end
+end
+
+local function search_trace(size, gap, spare)
+  child.cmd("enew!")
+  local first = 50 + size + gap
+  prepare_lower_topline(first, spare)
+  -- Force the search to exhaust both directions.
+  if gap > 0 then
+    child.o.scrolloff = 999
+  end
+  child.cmd(("set foldmethod=manual | 50,%dfold"):format(49 + size))
+  return child.lua(
+    [[
+    local first = ...
+    local height, restore = vim.api.nvim_win_text_height, vim.fn.winrestview
+    local measurements, toplines = 0, {}
+    vim.api.nvim_win_text_height = function(...)
+      measurements = measurements + 1
+      return height(...)
+    end
+    vim.fn.winrestview = function(view)
+      toplines[#toplines + 1] = view.topline
+      return restore(view)
+    end
+    focus._show(0, first, first + 2)
+    vim.api.nvim_win_text_height, vim.fn.winrestview = height, restore
+    return { measurements = measurements, toplines = toplines }
+  ]],
+    { first }
+  )
+end
+
+local function search_counts(size, gap)
+  local trace = search_trace(size, gap)
+  eq(vim.tbl_contains(trace.toplines, 50), true)
+  return { trace.measurements, #trace.toplines }
+end
+
+T["_show()"]["alternates above and below a centered fold"] = function()
+  local tried = {}
+  for _, top in ipairs(search_trace(10, 2, 6).toplines) do
+    -- Each cursor position retries the same topline.
+    if top ~= tried[#tried] then
+      tried[#tried + 1] = top
+    end
+  end
+  eq(tried, { 50, 49, 60, 48, 61, 47, 62, 50 })
+end
+
+T["_show()"]["skips the centered fold when searching down"] = function()
+  eq(search_counts(10000, 0), search_counts(10, 0))
+end
+
+T["_show()"]["skips a fold when searching up"] = function()
+  eq(search_counts(10000, 1), search_counts(10, 1))
 end
 
 T["_show()"]["shows all of a range exactly as tall as the window"] = function()
