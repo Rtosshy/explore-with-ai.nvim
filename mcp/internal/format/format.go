@@ -48,6 +48,14 @@ func Error(code, message string) string {
 		return text + "\nhint: use matching versions of the plugin and MCP server"
 	case "INVALID_ARGS":
 		return text + "\nhint: correct the argument named in the message and retry"
+	case "AMBIGUOUS":
+		return text + "\nhint: choose one candidate and use nvim_open with its file and line"
+	case "NO_LSP", "NO_DEFINITION":
+		return text + "\nhint: use nvim_read to inspect the code and nvim_open to navigate manually"
+	case "LSP_TIMEOUT":
+		return text + "\nhint: the language server may still be starting. Try again shortly."
+	case "STACK_EMPTY":
+		return text + "\nhint: there is nothing to return to. Use nvim_where to check your location."
 	case "SYMBOL_NOT_FOUND":
 		return text + "\nhint: use nvim_read to check the symbol and line range"
 	default:
@@ -59,12 +67,20 @@ func Error(code, message string) string {
 func NextHint(tool string) string {
 	switch tool {
 	case "nvim_where":
-		return "next: use nvim_read to inspect the lines around the cursor"
+		return "next: use nvim_focus to highlight lines or nvim_read to inspect the code"
 	case "nvim_read":
 		return "next: use nvim_open to show the file or nvim_focus to highlight lines in the reading window"
 	case "nvim_open", "nvim_focus":
 		return "next: use nvim_annotate to explain the code in 3 to 5 lines of plain text"
-	case "nvim_annotate", "nvim_annotation_update":
+	case "nvim_annotate":
+		return "next: use nvim_step_in to follow a call or nvim_references to see who calls a function"
+	case "nvim_step_in":
+		return "next: use nvim_annotate to explain, nvim_step_in to go deeper or nvim_step_out to return"
+	case "nvim_step_out":
+		return "next: use nvim_focus to highlight more lines or nvim_step_in to follow another call"
+	case "nvim_references":
+		return "next: use nvim_open with a reference's file and line to show it"
+	case "nvim_annotation_update":
 		return "next: use nvim_annotation_list to review explanations or nvim_read to continue reading"
 	case "nvim_annotation_list":
 		return "next: use nvim_annotation_update or nvim_annotation_remove for outdated explanations"

@@ -131,6 +131,31 @@ var tools = []tool{
 		format:      format.AnnotationList,
 	},
 	{
+		name:        "nvim_step_in",
+		title:       "Step into a definition",
+		description: "Jump to a symbol's definition with the language server, highlight it and return up to 500 lines of code. Use nvim_step_out to return.",
+		method:      "step_in",
+		schema:      json.RawMessage(symbolSchema),
+		format:      format.StepIn,
+	},
+	{
+		name:        "nvim_step_out",
+		title:       "Return to the caller",
+		description: "Return to the location and highlight saved by the last nvim_step_in.",
+		method:      "step_out",
+		schema:      json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
+		format:      format.StepOut,
+	},
+	{
+		name:        "nvim_references",
+		title:       "Find references",
+		description: "Find up to 100 references to a symbol, excluding its declaration, without moving the cursor. Use this to see who calls a function.",
+		method:      "references",
+		readOnly:    true,
+		schema:      json.RawMessage(symbolSchema),
+		format:      format.References,
+	},
+	{
 		name:        "nvim_clear",
 		title:       "Clear focus or annotations",
 		description: "Clear the highlight, all annotations, or both (default).",
@@ -167,5 +192,16 @@ const focusSchema = `{
 		}
 	},
 	"required": ["ranges"],
+	"additionalProperties": false
+}`
+
+const symbolSchema = `{
+	"type": "object",
+	"properties": {
+		"symbol": {"type": "string", "minLength": 1, "description": "Name to look up in the reading window."},
+		"line": {"type": "integer", "minimum": 1, "description": "Search this line (1-based). Defaults to the focused ranges, or the cursor line without focus."},
+		"occurrence": {"type": "integer", "minimum": 1, "description": "Which match to use across the searched lines, counting from 1. Defaults to 1."}
+	},
+	"required": ["symbol"],
 	"additionalProperties": false
 }`

@@ -64,7 +64,7 @@ func callTool(t testing.TB, cs *mcp.ClientSession, name string, args any) (*mcp.
 
 var availableTools = []string{
 	"nvim_annotate", "nvim_annotation_list", "nvim_annotation_remove", "nvim_annotation_update",
-	"nvim_clear", "nvim_focus", "nvim_open", "nvim_read", "nvim_where",
+	"nvim_clear", "nvim_focus", "nvim_open", "nvim_read", "nvim_references", "nvim_step_in", "nvim_step_out", "nvim_where",
 }
 
 func TestListTools(t *testing.T) {
@@ -77,7 +77,7 @@ func TestListTools(t *testing.T) {
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
 		a := tool.Annotations
-		readOnly := tool.Name == "nvim_where" || tool.Name == "nvim_read" || tool.Name == "nvim_annotation_list"
+		readOnly := tool.Name == "nvim_where" || tool.Name == "nvim_read" || tool.Name == "nvim_annotation_list" || tool.Name == "nvim_references"
 		if a.ReadOnlyHint != readOnly || a.DestructiveHint == nil || *a.DestructiveHint || a.OpenWorldHint == nil || *a.OpenWorldHint {
 			t.Errorf("%s has wrong annotations", tool.Name)
 		}
@@ -128,6 +128,15 @@ func TestCallTool(t *testing.T) {
 		{"nvim_annotation_list", "list_annotations", object{}, object{"annotations": []any{
 			object{"id": int64(3), "file": "print.go", "line": int64(306), "position": "above", "text": "Write output."},
 		}}, "annotation 3 above print.go:306: Write output."},
+		{"nvim_step_in", "step_in", object{"symbol": "Fprintln", "line": 307.0, "occurrence": 2.0},
+			object{"file": "fmt/print.go", "line": int64(295), "symbol": "Fprintln", "depth": int64(1),
+				"start": int64(295), "lines": []any{"func Fprintln() {}"}},
+			"→ fmt/print.go:295 (func Fprintln), depth 1\n295│func Fprintln() {}"},
+		{"nvim_step_out", "step_out", object{}, object{"file": "a.go", "line": int64(5), "depth": int64(0)},
+			"← a.go:5, depth 0\nfocus: none"},
+		{"nvim_references", "references", object{"symbol": "f"},
+			object{"total": int64(1), "references": []any{object{"file": "a.go", "line": int64(4), "text": "  f() "}}},
+			"1 reference\na.go:4: f()"},
 		{"nvim_clear", "clear", object{"scope": "annotations"}, object{}, "cleared annotations"},
 	} {
 		t.Run(tt.tool, func(t *testing.T) {
@@ -161,24 +170,32 @@ func TestOmittedArguments(t *testing.T) {
 
 func TestInvalidArgumentsDoNotReachNeovim(t *testing.T) {
 	for name, tt := range map[string]struct{ tool, args string }{
-		"unknown argument": {"nvim_where", `{"x": 1}`},
-		"missing end":      {"nvim_read", `{"start": 1}`},
-		"line zero":        {"nvim_open", `{"file": "a", "line": 0}`},
-		"fraction":         {"nvim_open", `{"file": "a", "line": 1.5}`},
-		"string line":      {"nvim_open", `{"file": "a", "line": "1"}`},
-		"no range":         {"nvim_focus", `{"ranges": []}`},
-		"empty symbol":     {"nvim_focus", `{"ranges": [{"start": 1, "symbol": ""}]}`},
-		"unknown field":    {"nvim_focus", `{"ranges": [{"start": 1, "column": 2}]}`},
-		"missing line":     {"nvim_annotate", `{"text":"x"}`},
-		"missing text":     {"nvim_annotate", `{"line":1}`},
-		"blank text":       {"nvim_annotate", `{"line":1,"text":"  "}`},
-		"invalid position": {"nvim_annotate", `{"line":1,"text":"x","position":"left"}`},
-		"invalid focus":    {"nvim_annotate", `{"line":1,"text":"x","focus":{"ranges":[]}}`},
-		"empty update":     {"nvim_annotation_update", `{"id":1,"text":""}`},
-		"missing id":       {"nvim_annotation_update", `{"text":"x"}`},
-		"zero id":          {"nvim_annotation_remove", `{"id":0}`},
-		"list argument":    {"nvim_annotation_list", `{"id":1}`},
-		"invalid scope":    {"nvim_clear", `{"scope":"buffer"}`},
+		"unknown argument":         {"nvim_where", `{"x": 1}`},
+		"missing end":              {"nvim_read", `{"start": 1}`},
+		"line zero":                {"nvim_open", `{"file": "a", "line": 0}`},
+		"fraction":                 {"nvim_open", `{"file": "a", "line": 1.5}`},
+		"string line":              {"nvim_open", `{"file": "a", "line": "1"}`},
+		"no range":                 {"nvim_focus", `{"ranges": []}`},
+		"empty symbol":             {"nvim_focus", `{"ranges": [{"start": 1, "symbol": ""}]}`},
+		"unknown field":            {"nvim_focus", `{"ranges": [{"start": 1, "column": 2}]}`},
+		"missing line":             {"nvim_annotate", `{"text":"x"}`},
+		"missing text":             {"nvim_annotate", `{"line":1}`},
+		"blank text":               {"nvim_annotate", `{"line":1,"text":"  "}`},
+		"invalid position":         {"nvim_annotate", `{"line":1,"text":"x","position":"left"}`},
+		"invalid focus":            {"nvim_annotate", `{"line":1,"text":"x","focus":{"ranges":[]}}`},
+		"empty update":             {"nvim_annotation_update", `{"id":1,"text":""}`},
+		"missing id":               {"nvim_annotation_update", `{"text":"x"}`},
+		"zero id":                  {"nvim_annotation_remove", `{"id":0}`},
+		"list argument":            {"nvim_annotation_list", `{"id":1}`},
+		"open symbol":              {"nvim_open", `{"file":"a","symbol":"f"}`},
+		"missing step symbol":      {"nvim_step_in", `{}`},
+		"empty step symbol":        {"nvim_step_in", `{"symbol":""}`},
+		"zero step line":           {"nvim_step_in", `{"symbol":"f","line":0}`},
+		"step out argument":        {"nvim_step_out", `{"line":1}`},
+		"missing reference symbol": {"nvim_references", `{"line":1}`},
+		"zero occurrence":          {"nvim_references", `{"symbol":"f","occurrence":0}`},
+		"unexpected column":        {"nvim_references", `{"symbol":"f","col":1}`},
+		"invalid scope":            {"nvim_clear", `{"scope":"buffer"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeDispatcher{}
@@ -207,5 +224,41 @@ func TestDispatchErrors(t *testing.T) {
 		if !res.IsError || !strings.HasPrefix(text, tt.want) || res.StructuredContent != nil || len(f.calls) != 1 {
 			t.Errorf("error = %v, text = %q, want %q", res.IsError, text, tt.want)
 		}
+	}
+}
+
+func TestNavigationErrors(t *testing.T) {
+	type object = map[string]any
+	candidates := object{"candidates": []any{
+		object{"file": "a.go", "line": int64(3), "text": "  func f() {} "},
+		object{"file": "b.go", "line": uint64(7), "text": "\tfunc f(x int) {}"},
+	}}
+	for _, tt := range []struct {
+		tool, code string
+		data       any
+		want       []string
+	}{
+		{"nvim_step_in", "AMBIGUOUS", candidates, []string{"\na.go:3: func f() {}\nb.go:7: func f(x int) {}\nhint:", "choose one", "nvim_open"}},
+		{"nvim_references", "NO_LSP", nil, []string{"nvim_read", "nvim_open"}},
+		{"nvim_step_in", "NO_DEFINITION", nil, []string{"nvim_read", "nvim_open"}},
+		{"nvim_step_in", "LSP_TIMEOUT", nil, []string{"language server may still be starting", "Try again"}},
+		{"nvim_step_out", "STACK_EMPTY", nil, []string{"nothing to return to"}},
+	} {
+		t.Run(tt.code, func(t *testing.T) {
+			f := &fakeDispatcher{err: &nvimconn.Error{Code: tt.code, Message: "failed", Data: tt.data}}
+			args := object{}
+			if tt.tool != "nvim_step_out" {
+				args["symbol"] = "f"
+			}
+			res, text := callTool(t, connect(t, f), tt.tool, args)
+			if !res.IsError || !strings.HasPrefix(text, "["+tt.code+"] failed\n") || !strings.Contains(text, "\nhint: ") || res.StructuredContent != nil || len(f.calls) != 1 {
+				t.Fatalf("error = %v, text = %q, calls = %v", res.IsError, text, f.calls)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("%q missing from %q", want, text)
+				}
+			}
+		})
 	}
 }
