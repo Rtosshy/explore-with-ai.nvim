@@ -81,13 +81,14 @@ func TestErrorDetail(t *testing.T) {
 func TestFormattersAcceptOddResults(t *testing.T) {
 	odd := []any{nil, "x", true, -1.5, math.MaxFloat64, uint64(math.MaxUint64), []any{nil, 1}, fields{"start": "x"}}
 	for name, render := range map[string]func(_, _ map[string]any) string{
+		"expand": Expand, "collapse": Collapse, "view_rows": ViewRows,
 		"step_in": StepIn, "step_out": StepOut, "references": References,
 		"where": Where, "read": Read, "open": Open, "focus": Focus,
 		"annotate": Annotate, "list": AnnotationList, "update": AnnotationUpdate, "remove": AnnotationRemove, "clear": Clear,
 	} {
 		for _, value := range odd {
 			result := fields{}
-			for _, key := range []string{"file", "line", "symbol", "word", "focus", "ranges", "lines", "start", "end", "next", "total", "annotations", "hidden", "id", "text", "position", "scope", "depth", "references"} {
+			for _, key := range []string{"file", "line", "symbol", "word", "focus", "ranges", "lines", "start", "end", "next", "total", "annotations", "hidden", "id", "text", "position", "scope", "depth", "references", "view", "closed", "rows", "expansions"} {
 				result[key] = value
 			}
 			if got := render(result, result); strings.TrimSpace(got) == "" {

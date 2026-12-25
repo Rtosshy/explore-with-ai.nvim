@@ -25,7 +25,9 @@ const instructions = `Read code together with the user in their running Neovim.
 
 - These tools control one window, the reading window. It is the user's window at the first call and stays the same until it is closed.
 - Start with nvim_where to locate the cursor, highlight lines with nvim_focus and explain them with nvim_annotate. You can include focus in the same call.
-- Follow a call to its definition with nvim_step_in and return with nvim_step_out. Use nvim_references to see who calls a function.
+- Use nvim_step_in to read the callee on its own and nvim_step_out to return. Use nvim_expand to read it in the caller's flow.
+- Inspect the expanded tree with nvim_view_rows, fold a branch with nvim_collapse or return to the original file with nvim_close_view.
+- Use nvim_references to see who calls a function.
 - Use nvim_read to inspect code without changing the screen or nvim_open to show a file in the reading window.
 - Never edit files or write explanations as code comments. Use plain text without Markdown. Keep each annotation short, about 3 to 5 lines. Split longer explanations across several relevant places.
 - Use nvim_annotation_list to find IDs. Update outdated explanations with nvim_annotation_update or remove them with nvim_annotation_remove. Use nvim_clear to clear focus, annotations, or both.

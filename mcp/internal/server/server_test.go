@@ -64,7 +64,8 @@ func callTool(t testing.TB, cs *mcp.ClientSession, name string, args any) (*mcp.
 
 var availableTools = []string{
 	"nvim_annotate", "nvim_annotation_list", "nvim_annotation_remove", "nvim_annotation_update",
-	"nvim_clear", "nvim_focus", "nvim_open", "nvim_read", "nvim_references", "nvim_step_in", "nvim_step_out", "nvim_where",
+	"nvim_clear", "nvim_close_view", "nvim_collapse", "nvim_expand", "nvim_focus", "nvim_open", "nvim_read",
+	"nvim_references", "nvim_step_in", "nvim_step_out", "nvim_view_rows", "nvim_where",
 }
 
 func TestListTools(t *testing.T) {
@@ -77,7 +78,8 @@ func TestListTools(t *testing.T) {
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
 		a := tool.Annotations
-		readOnly := tool.Name == "nvim_where" || tool.Name == "nvim_read" || tool.Name == "nvim_annotation_list" || tool.Name == "nvim_references"
+		readOnly := tool.Name == "nvim_where" || tool.Name == "nvim_read" || tool.Name == "nvim_annotation_list" ||
+			tool.Name == "nvim_references" || tool.Name == "nvim_view_rows"
 		if a.ReadOnlyHint != readOnly || a.DestructiveHint == nil || *a.DestructiveHint || a.OpenWorldHint == nil || *a.OpenWorldHint {
 			t.Errorf("%s has wrong annotations", tool.Name)
 		}
@@ -137,6 +139,12 @@ func TestCallTool(t *testing.T) {
 		{"nvim_references", "references", object{"symbol": "f"},
 			object{"total": int64(1), "references": []any{object{"file": "a.go", "line": int64(4), "text": "  f() "}}},
 			"1 reference\na.go:4: f()"},
+		{"nvim_expand", "expand", object{"symbol": "f", "line": 7.0, "occurrence": 2.0, "id": 0.0},
+			object{"id": int64(1), "symbol": "f", "file": "a.go", "line": int64(3), "depth": int64(1), "start": int64(4), "lines": []any{"g()"}},
+			"expanded [1] f at a.go:3 (depth 1)\n4│g()"},
+		{"nvim_collapse", "collapse", object{"id": 1.0}, object{"closed": []any{int64(1)}, "expansions": int64(0)}, "collapsed [1] (0 open)"},
+		{"nvim_view_rows", "view_rows", object{"start": 3.0}, object{"rows": []any{object{"line": int64(9), "text": "f()"}}}, "9│f()"},
+		{"nvim_close_view", "close_view", object{}, object{"file": "a.go", "line": int64(7)}, "a.go:7\nfocus: none / annotations: 0 / step depth: 0 / view: none"},
 		{"nvim_clear", "clear", object{"scope": "annotations"}, object{}, "cleared annotations"},
 	} {
 		t.Run(tt.tool, func(t *testing.T) {
@@ -194,6 +202,16 @@ func TestInvalidArgumentsDoNotReachNeovim(t *testing.T) {
 		"step out argument":        {"nvim_step_out", `{"line":1}`},
 		"missing reference symbol": {"nvim_references", `{"line":1}`},
 		"zero occurrence":          {"nvim_references", `{"symbol":"f","occurrence":0}`},
+		"missing expand symbol":    {"nvim_expand", `{}`},
+		"empty expand symbol":      {"nvim_expand", `{"symbol":""}`},
+		"negative expansion":       {"nvim_expand", `{"symbol":"f","id":-1}`},
+		"zero expand line":         {"nvim_expand", `{"symbol":"f","line":0}`},
+		"zero expand occurrence":   {"nvim_expand", `{"symbol":"f","occurrence":0}`},
+		"unsupported layout":       {"nvim_expand", `{"symbol":"f","layout":"split"}`},
+		"missing collapse id":      {"nvim_collapse", `{}`},
+		"collapse original":        {"nvim_collapse", `{"id":0}`},
+		"zero view start":          {"nvim_view_rows", `{"start":0}`},
+		"close argument":           {"nvim_close_view", `{"id":1}`},
 		"unexpected column":        {"nvim_references", `{"symbol":"f","col":1}`},
 		"invalid scope":            {"nvim_clear", `{"scope":"buffer"}`},
 	} {
@@ -242,12 +260,16 @@ func TestNavigationErrors(t *testing.T) {
 		{"nvim_references", "NO_LSP", nil, []string{"nvim_read", "nvim_open"}},
 		{"nvim_step_in", "NO_DEFINITION", nil, []string{"nvim_read", "nvim_open"}},
 		{"nvim_step_in", "LSP_TIMEOUT", nil, []string{"language server may still be starting", "Try again"}},
+		{"nvim_view_rows", "NO_VIEW", nil, []string{"nvim_expand"}},
+		{"nvim_step_in", "VIEW_OPEN", nil, []string{"nvim_close_view"}},
+		{"nvim_expand", "VIEW_STALE", nil, []string{"nvim_close_view", "nvim_expand"}},
+		{"nvim_expand", "NOT_EXPANDABLE", nil, []string{"nvim_step_in"}},
 		{"nvim_step_out", "STACK_EMPTY", nil, []string{"nothing to return to"}},
 	} {
 		t.Run(tt.code, func(t *testing.T) {
 			f := &fakeDispatcher{err: &nvimconn.Error{Code: tt.code, Message: "failed", Data: tt.data}}
 			args := object{}
-			if tt.tool != "nvim_step_out" {
+			if tt.tool != "nvim_step_out" && tt.tool != "nvim_view_rows" {
 				args["symbol"] = "f"
 			}
 			res, text := callTool(t, connect(t, f), tt.tool, args)

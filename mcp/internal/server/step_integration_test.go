@@ -30,6 +30,18 @@ func startGoModule(t testing.TB) (*mcp.ClientSession, *nvimtest.Instance) {
 func caller() {
 	println("日本語", middle())
 }
+func root() {
+	first()
+}
+func first() {
+	second()
+}
+func second() {
+	third()
+}
+func third() {
+	println(42)
+}
 `,
 		"callee.go": `package steps
 func middle() int {
@@ -145,4 +157,51 @@ func TestReferencesWithGopls(t *testing.T) {
 	}
 	eval(t, instance, "return vim.bo.modified", false)
 	eval(t, instance, "return vim.fn.undotree().seq_last", 0)
+}
+
+func TestExpandedViewWithGopls(t *testing.T) {
+	cs, instance := startGoModule(t)
+	// --clean excludes the user's site directory. Load only the Go parser.
+	const parser = `
+if vim.treesitter.language.add("go") then return true end
+local path = vim.fn.stdpath("data") .. "/site/parser/go.so"
+if vim.fn.filereadable(path) == 0 then return false end
+return vim.treesitter.language.add("go", { path = path })
+`
+	var available bool
+	if err := instance.Nvim.ExecLua(parser, &available); err != nil {
+		t.Fatal(err)
+	}
+	if !available {
+		t.Skip("Go tree-sitter parser not installed")
+	}
+	eval(t, instance, "vim.g.source_buf = vim.api.nvim_get_current_buf(); return vim.bo.modified", false)
+	check := func(tool string, args map[string]any, want ...string) string {
+		t.Helper()
+		res, text := callTool(t, cs, tool, args)
+		if res.IsError {
+			t.Fatalf("%s: %s", tool, text)
+		}
+		for _, part := range want {
+			if !strings.Contains(text, part) {
+				t.Fatalf("%s = %q, missing %q", tool, text, part)
+			}
+		}
+		eval(t, instance, "return vim.bo[vim.g.source_buf].modified", false)
+		eval(t, instance, "return vim.api.nvim_buf_call(vim.g.source_buf, function() return vim.fn.undotree().seq_last end)", 0)
+		return text
+	}
+	check("nvim_expand", map[string]any{"symbol": "first", "line": 6}, "expanded [1] first", "depth 1", "9│\tsecond()")
+	check("nvim_expand", map[string]any{"symbol": "second", "id": 1}, "expanded [2] second", "depth 2", "12│\tthird()")
+	check("nvim_expand", map[string]any{"symbol": "third", "id": 2}, "expanded [3] third", "depth 3", "15│\tprintln(42)")
+	check("nvim_where", nil, "caller.go:15", "view: [3] (depth 3, 3 open)")
+	check("nvim_view_rows", nil, "[1] first", "[2] second", "[3] third", "15││ │ │ \tprintln(42)")
+	check("nvim_collapse", map[string]any{"id": 2}, "[2]", "[3]", "1 open")
+	check("nvim_where", nil, "caller.go:9", "view: [1] (depth 1, 1 open)")
+	tree := check("nvim_view_rows", nil, "[1] first", "9││ \tsecond()")
+	if strings.Contains(tree, "[2]") || strings.Contains(tree, "[3]") || strings.Contains(tree, "println(42)") {
+		t.Fatalf("collapsed descendants still visible: %q", tree)
+	}
+	check("nvim_close_view", nil, "caller.go:3", "view: none")
+	eval(t, instance, "return vim.api.nvim_get_current_buf() == vim.g.source_buf", true)
 }

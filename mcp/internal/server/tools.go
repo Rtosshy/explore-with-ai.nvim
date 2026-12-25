@@ -22,7 +22,7 @@ var tools = []tool{
 	{
 		name:  "nvim_where",
 		title: "Current place in the reading window",
-		description: "Report the file, line, function and word at the cursor of the reading window, and which lines are highlighted. " +
+		description: "Report the file, line, function and word at the cursor of the reading window, the highlighted lines and any active expansion. " +
 			"The reading window is the one these tools control: chosen on the first call, and kept until it is closed.",
 		method:   "get_location",
 		readOnly: true,
@@ -154,6 +154,58 @@ var tools = []tool{
 		readOnly:    true,
 		schema:      json.RawMessage(symbolSchema),
 		format:      format.References,
+	},
+	{
+		name:        "nvim_expand",
+		title:       "Expand a call in place",
+		description: "Show the callee's body below the call, opening a view of the current function if needed. Returns up to 500 lines.",
+		method:      "expand",
+		schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"symbol": {"type": "string", "minLength": 1, "description": "Name of the function to expand."},
+				"line": {"type": "integer", "minimum": 1, "description": "Original source line, 1-based. Omit to search the view, or initially the focus or enclosing function."},
+				"occurrence": {"type": "integer", "minimum": 1, "description": "Which match to expand, counting from 1. Defaults to 1."},
+				"id": {"type": "integer", "minimum": 0, "description": "Search only this expansion, excluding nested expansions. Use 0 for the original code."}
+			},
+			"required": ["symbol"],
+			"additionalProperties": false
+		}`),
+		format: format.Expand,
+	},
+	{
+		name:        "nvim_collapse",
+		title:       "Collapse an expansion",
+		description: "Remove an expansion and its descendants by ID, leaving the view open at the call.",
+		method:      "collapse",
+		schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {"id": {"type": "integer", "minimum": 1}},
+			"required": ["id"],
+			"additionalProperties": false
+		}`),
+		format: format.Collapse,
+	},
+	{
+		name:        "nvim_view_rows",
+		title:       "Read the expanded view",
+		description: "Read up to 500 rows in view order. Source line numbers can go backwards. Each extra │ marks one level of expansion.",
+		method:      "view_rows",
+		readOnly:    true,
+		schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {"start": {"type": "integer", "minimum": 1, "description": "First view row, counting from 1. Defaults to 1."}},
+			"additionalProperties": false
+		}`),
+		format: format.ViewRows,
+	},
+	{
+		name:        "nvim_close_view",
+		title:       "Close the expanded view",
+		description: "Close the entire view and restore the original buffer, cursor and scroll position.",
+		method:      "close_view",
+		schema:      json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
+		format:      format.Where,
 	},
 	{
 		name:        "nvim_clear",
