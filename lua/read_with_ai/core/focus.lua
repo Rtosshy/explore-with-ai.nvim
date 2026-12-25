@@ -242,14 +242,18 @@ end
 ---@param first integer the first line of the range, 1-based
 ---@param range_height integer screen rows the range takes
 ---@param win_height integer screen rows of the window
----@param rows_above fun(lnum: integer): integer screen rows from line `lnum` to the line before `first`
+---@param rows_above fun(lnum: integer): integer, integer? rows before `first` and optional fold start
 ---@return integer topline
 function M._topline(first, range_height, win_height, rows_above)
   -- Negative when the range does not fit, so that no line goes above it.
   local room = math.floor((win_height - range_height) / 2)
   local top = first
-  while top > 1 and rows_above(top - 1) <= room do
-    top = top - 1
+  while top > 1 do
+    local rows, fold_start = rows_above(top - 1)
+    if rows > room then
+      break
+    end
+    top = fold_start or top - 1
   end
   return top
 end
@@ -393,7 +397,8 @@ end
 --- Neovim scrolls to keep the cursor on screen and 'scrolloff' lines around it,
 --- which can push part of the range out. Rather than predicting that, this tries
 --- cursor positions in order of preference and keeps the first that leaves the
---- range (or, when it is too tall, its start) on screen.
+--- range (or, when it is too tall, its start) on screen. If a fitting range
+--- cannot be shown centered, retry with toplines above and below center.
 ---@package
 ---@param win integer
 ---@param first integer 1-based
@@ -410,6 +415,10 @@ function M._show(win, first, last, word)
     local range_height = M._range_height(win, first, last)
     local fits = range_height <= win_height
     local function rows_above(lnum)
+      local fold_start = vim.fn.foldclosed(lnum)
+      if fold_start ~= -1 then
+        return text_rows(win, fold_start, first - 1), fold_start
+      end
       return text_rows(win, lnum, first - 1)
     end
     local centered = M._topline(first, range_height, win_height, rows_above)
@@ -440,16 +449,30 @@ function M._show(win, first, last, word)
       return
     end
     if fits then
-      -- Stop searching upwards as soon as the range would run off the bottom.
-      local above, below = centered - 1, centered + 1
+      local function next_topline(lnum)
+        return math.max(lnum, vim.fn.foldclosedend(lnum)) + 1
+      end
+
+      -- Compare distances before snapping to the fold start to preserve
+      -- the original search order (nearest buffer line first, upwards on ties).
+      local above, below = centered - 1, next_topline(centered)
       while above >= 1 or below <= first do
-        if above >= 1 and rows_above(above) + range_height > win_height then
-          above = 0
+        local top
+        if above >= 1 and (below > first or centered - above <= below - centered) then
+          local rows, fold_start = rows_above(above)
+          if rows + range_height > win_height then
+            above = 0
+          else
+            top = fold_start or above
+            above = top - 1
+          end
+        else
+          top = below
+          below = next_topline(below)
         end
-        if (above >= 1 and try_topline(above)) or (below <= first and try_topline(below)) then
+        if top and try_topline(top) then
           return
         end
-        above, below = above - 1, below + 1
       end
     end
     -- Column 0, as the indent alone may be taller than the window.
