@@ -170,4 +170,58 @@ T["the highlight groups follow float defaults and respect overrides"] = function
   eq(child.lua_get([[annot._border("none")]]), "rounded")
 end
 
+T["eol highlights the title and replaces tabs with one space"] = function()
+  eq(child.lua_get([[annot._eol_text({ { id = 12, text = "a\tb" } }, 13)]]), {
+    { " ", "ExploreWithAiAnnotation" },
+    { "AI 12:", "ExploreWithAiAnnotationTitle" },
+    { " a b ", "ExploreWithAiAnnotation" },
+  })
+end
+
+local function eol(text, room)
+  return child.lua(
+    [[
+    local text, room = ...
+    local chunks = annot._eol_text({ { id = 1, text = text } }, room)
+    if not chunks then
+      return false
+    end
+    local note = table.concat(vim.tbl_map(function(chunk) return chunk[1] end, chunks))
+    assert(vim.fn.strdisplaywidth(note) <= room)
+    return note
+  ]],
+    { text, room }
+  )
+end
+
+T["a short note can use fewer than 20 cells"] = function()
+  eq(eol("x", 9), " AI 1: x ")
+  eq(eol("x", 8), false)
+end
+
+T["overflow falls back below 20 cells and truncates at 20"] = function()
+  eq(eol(("x"):rep(15), 19), false)
+  eq(eol(("x"):rep(15), 20), " AI 1: " .. ("x"):rep(12) .. "…")
+end
+
+T["truncation leaves a spare cell before splitting a wide character"] = function()
+  eq(eol(("日"):rep(10), 21), " AI 1: " .. ("日"):rep(6) .. "…")
+end
+
+T["truncation keeps combining characters with their base"] = function()
+  local accent = "e\204\129"
+  eq(eol(accent:rep(15), 20), " AI 1: " .. accent:rep(12) .. "…")
+end
+
+T["the ellipsis can take two cells"] = function()
+  child.o.ambiwidth = "double"
+  eq(eol(("x"):rep(15), 20), " AI 1: " .. ("x"):rep(11) .. "…")
+end
+
+T["several notes share one width budget"] = function()
+  local chunks =
+    child.lua_get([[annot._eol_text({ { id = 1, text = "a" }, { id = 2, text = "bcdef" } }, 20)]])
+  eq(chunks[6], { " bcd…", "ExploreWithAiAnnotation" })
+end
+
 return T

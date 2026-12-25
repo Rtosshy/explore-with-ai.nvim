@@ -108,6 +108,16 @@ func TestAnnotate(t *testing.T) {
 	}
 }
 
+func TestEndOfLineAnnotation(t *testing.T) {
+	note := fields{"id": int64(3), "file": "print.go", "line": int64(306), "position": "eol", "text": "text"}
+	if got := Annotate(nil, note); got != "annotation 3 added at the end of print.go:306" {
+		t.Fatalf("got %q", got)
+	}
+	if got := AnnotationList(nil, fields{"annotations": []any{note}}); got != "annotation 3 at the end of print.go:306: text" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestHiddenAnnotations(t *testing.T) {
 	for name, render := range map[string]func(_, _ map[string]any) string{"annotate": Annotate, "list": AnnotationList, "update": AnnotationUpdate} {
 		t.Run(name, func(t *testing.T) {

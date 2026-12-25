@@ -245,14 +245,14 @@ AI が「いま説明している場所」をハイライトする。目立た�
 
 | API | 内容 |
 |---|---|
-| `annotate(line, text, opts?)` | 指定行の上（デフォルト）または下に解説を挿入する。id を返す |
+| `annotate(line, text, opts?)` | 指定行の上（デフォルト）か下に解説を挿入する。または行末にメモを出す。id を返す |
 | `update_annotation(id, text)` | 解説を書き換える |
 | `remove_annotation(id)` | 解説を削除する |
 | `clear_annotations(scope?)` | `buffer` または `all` の範囲で全部消す |
 | `list_annotations()` | 現在の解説一覧を返す |
 
 - 解説の分だけコード表示が下にずれる。行番号・バッファ内容・undo 履歴は変わらない（`&modified` が立たない）。
-- `opts.position`：`above` | `below`（デフォルトは `above`）
+- `opts.position`：`above` | `below` | `eol`（デフォルトは `above`）。`eol` は、コードと同じ行の右に出す 1 行だけの短いメモ
 - `text` は複数行に対応する。長い行はウィンドウ幅で折り返す（`virt_lines` は自動で折り返されないため、Lua 側で分割する）。
 - インデントは対象行に揃える。
 - extmark はテキストを編集しても行に追従する。ただしファイルを閉じると消える（永続化は将来の課題）。

@@ -31,6 +31,7 @@ const instructions = `Read code together with the user in their running Neovim.
 - Use nvim_read to inspect code without changing the screen or nvim_open to show a file in the reading window.
 - Never edit files or write explanations as code comments. Use plain text without Markdown. Keep each annotation short, about 3 to 5 lines. Split longer explanations across several relevant places.
 - The user sees each annotation's ID in its title as "AI <id>" and may refer to it by that number.
+- Use position "eol" for a brief note beside the code (about 40 characters or fewer), and "above" or "below" for longer explanations.
 - Use nvim_annotation_list to find IDs. Update outdated explanations with nvim_annotation_update or remove them with nvim_annotation_remove. Use nvim_clear to clear focus, annotations, or both.
 - If the user has hidden annotations, they cannot see them. Do not ask the user to look at them.
 - The user also moves the cursor and switches files there. When unsure, check with nvim_where. If the user asks about code it does not show, they may be in another window: ask which file they mean.

@@ -719,9 +719,12 @@ function M.annotations_are_stale(buf)
   return drawn ~= nil and annot.is_stale(buf, drawn, state.win)
 end
 
-local function check_text(text)
+local function check_text(text, position)
   if type(text) ~= "string" or not text:find("%S") or text:find("%z") then
     invalid("text", "expected text that is not blank")
+  end
+  if position == "eol" and text:find("[\r\n]") then
+    invalid("text", "expected a single line for eol")
   end
   return text
 end
@@ -756,10 +759,10 @@ end
 function M.annotate(params)
   guard_view()
   local line = integer("line", params.line)
-  local text = check_text(params.text)
-  local above_or_below = default(params.position, "above")
-  if above_or_below ~= "above" and above_or_below ~= "below" then
-    invalid("position", 'expected "above" or "below"')
+  local position = default(params.position, "above")
+  local text = check_text(params.text, position)
+  if position ~= "above" and position ~= "below" and position ~= "eol" then
+    invalid("position", 'expected "above", "below" or "eol"')
   end
   local win = target()
   local buf = nvim.nvim_win_get_buf(win)
@@ -778,7 +781,7 @@ function M.annotate(params)
     buf = buf,
     extmark_id = annot.track(buf, line),
     text = text,
-    position = above_or_below,
+    position = position,
   }
   state.win = win
   annot.open_folds(win, line)
@@ -796,7 +799,7 @@ end
 ---@return table
 function M.update_annotation(params)
   local item = find_annotation(params.id)
-  item.text = check_text(params.text)
+  item.text = check_text(params.text, item.position)
   M.redraw_annotations(item.buf)
   vim.cmd.redraw()
   return with_hidden(describe(params.id))
