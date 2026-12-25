@@ -82,7 +82,8 @@ local function setup_redraw()
       for key, change in pairs(vim.v.event) do
         local win = tonumber(key)
         if win and change.topline < 0 and vim.api.nvim_win_is_valid(win) then
-          if state.drawn[vim.api.nvim_win_get_buf(win)] then
+          local drawn = state.drawn[vim.api.nvim_win_get_buf(win)]
+          if drawn and (drawn.above_first or 0) > 0 then
             require("explore_with_ai.core.annot").show_above_first_line(win)
           end
         end

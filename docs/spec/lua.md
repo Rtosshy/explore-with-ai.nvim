@@ -203,7 +203,7 @@ lua/explore_with_ai/
 ### 解説を隠す（`<leader>ah`）
 
 - `state.hidden` を切り替え、すべてのバッファの表示用の名前空間を消すか、描き直す。位置の extmark は残すので、隠している間に行が動いてもずれない。
-- **隠している間に AI が `annotate` しても、隠したままにする**（ユーザーが隠したものを AI が戻さない）。`annotate` と `list_annotations` の戻り値に `hidden = true` を入れ、AI に分かるようにする。
+- **隠している間に AI が `annotate` しても、隠したままにする**（ユーザーが隠したものを AI が戻さない）。`annotate`・`update_annotation`・`list_annotations` の戻り値に `hidden = true` を入れ、AI に分かるようにする。
 
 ### キーマップ
 
