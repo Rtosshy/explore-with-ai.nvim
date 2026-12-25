@@ -403,11 +403,9 @@ T["open records a jump within the same buffer"] = function()
   eq(child.lua_get("vim.fn.getjumplist()[1][1].lnum"), 2)
 end
 
-for _, unlisted in ipairs({ { 1, true }, { 9, false } }) do
-  T["open at line " .. unlisted[1] .. " sets buflisted to " .. tostring(unlisted[2])] = function()
-    child.lua(('rpc.dispatch("open", {file=path,line=%d})'):format(unlisted[1]))
-    eq(child.lua_get("vim.bo[vim.fn.bufadd(path)].buflisted"), unlisted[2])
-  end
+T["open lists the buffer"] = function()
+  child.lua("api.open({file=path})")
+  eq(child.lua_get("vim.bo.buflisted"), true)
 end
 
 -- The new content has another size, so the change is noticed within one second.
@@ -497,6 +495,42 @@ T["read_range finds an unsaved buffer through a symlinked directory"] = function
     child.lua_get([[api.read_range({file=link .. "/sample file.lua",start=1,["end"]=1}).lines]]),
     { "unsaved" }
   )
+end
+
+T["read_range finds an unsaved buffer through a hard link"] = function()
+  child.lua([[
+    link = dir .. "/link.lua"
+    vim.uv.fs_link(path, link)
+    api.open({file=path})
+    a.nvim_set_current_line("unsaved")
+  ]])
+  eq(child.lua_get([[api.read_range({file=link,start=1,["end"]=1}).lines]]), { "unsaved" })
+end
+
+for _, method in ipairs({ "open", "read_range" }) do
+  T[method .. " follows a symlink before going up with .."] = function()
+    child.lua([[
+      vim.fn.mkdir(dir .. "/outside/src", "p")
+      vim.fn.mkdir(dir .. "/project")
+      vim.uv.fs_symlink(dir .. "/outside/src", dir .. "/project/link")
+      vim.fn.writefile({"outside"}, dir .. "/outside/main.lua")
+      vim.fn.writefile({"project"}, dir .. "/project/main.lua")
+      vim.cmd("cd " .. vim.fn.fnameescape(dir .. "/project"))
+    ]])
+    eq(
+      child.lua_get(('api.%s({file="link/../main.lua",start=1,["end"]=1}).file'):format(method)),
+      child.lua_get([[dir .. "/outside/main.lua"]])
+    )
+  end
+end
+
+T["a failed open creates no buffer"] = function()
+  child.lua([[
+    before = a.nvim_list_bufs()
+    result = rpc.dispatch("open", {file=path,line=9})
+  ]])
+  eq(child.lua_get("result.error.code"), "INVALID_ARGS")
+  eq(child.lua_get("vim.deep_equal(a.nvim_list_bufs(), before)"), true)
 end
 
 T["read_range returns the same CRLF lines before and after opening"] = function()
