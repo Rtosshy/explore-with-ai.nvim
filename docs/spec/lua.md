@@ -81,25 +81,41 @@ lua/explore_with_ai/
 
 - `col` の引数は作らない。同じ行の中での位置合わせは `symbol` で行う（Phase 3）。
 
-### `step_in(symbol?, line?)`
-1. `symbol` を渡された場合は、`line`（なければ現在のフォーカス範囲）の中から `symbol` を探し、カーソルをそこへ移す。
+### `step_in({ symbol, line?, occurrence? })`
+
+1. **呼び出しの位置を決める**：`line` があればその行、なければ現在のフォーカス範囲（`state.win` のバッファにあるものだけ。順に）から `symbol` を探す。フォーカスもなければカーソルの行を使う。`occurrence` は、探す範囲の全体で上から何番目か（1 始まり、省略すると 1）。探し方は `focus` の `symbol` と同じ。なければ `SYMBOL_NOT_FOUND`。
 2. `client:request_sync("textDocument/definition", params, timeout, buf)` で定義の位置を **同期で** 取得する（RPC の中から呼んでも動くことを確認済み）。
-   - `params` は `vim.lsp.util.make_position_params(win, client.offset_encoding)` で作る。gopls は utf-16 なので、列の変換を間違えないこと。
+   - 使うクライアントは、`textDocument/definition` に対応している最初のもの（id 順）。なければ `NO_LSP`。
+   - 位置は、バッファの行のテキストから `vim.str_utfindex` でクライアントの `offset_encoding` に変換する。カーソルは動かさない。
    - `vim.lsp.buf.definition()` は非同期で結果を返さないので使わない。
-3. 結果が 0 件ならエラーを返す。2 件以上なら候補一覧を返して、ジャンプはしない。
-4. 現在位置 `{buf, file, line, col, focus範囲}` を `state.stack` に積む。
-5. `vim.lsp.util.show_document(location, encoding, {focus = true})` でジャンプする。
-6. 定義の範囲を決める。treesitter で、カーソル位置を含む `function_declaration` や `method_declaration` などの親ノードを探す。見つからなければ ±15 行にする。
-7. その範囲を `focus` する。
-8. 戻り値：`{ file, line, col, range = {s, e}, code = 範囲のテキスト（行番号付き） }`
+   - `Location` / `Location[]` / `LocationLink[]` を同じ形 `{ path, line, col }` にそろえる。`LocationLink` は `targetSelectionRange` を使う。同じ位置の重複は 1 つにする。`file://` 以外の URI は候補から外す。
+   - 時間切れは `LSP_TIMEOUT`、LSP のエラーは `INTERNAL`（メッセージに LSP の文言を入れる）。
+3. 0 件なら `NO_DEFINITION`。2 件以上なら `AMBIGUOUS` で、`data.candidates = { { file, line, text } }` に全部入れて返す（`text` はその行の中身）。どちらも移動しない。
+4. 呼び出しの位置とフォーカスを `state.stack` に積み、`open` と同じ処理で定義のファイルを表示する。定義がいま表示している関数自身でも同じように積む。
+5. 定義の範囲を `nav.function_range(buf, line, col)` で決め、`focus` する。カーソルは定義の名前に置く。
+6. 戻り値：`{ file, line, col, symbol, depth, start, end, total, lines, next? }`。`start`〜`lines` と `next` は、定義の範囲についての `read_range` の結果と同じ形で、500 行まで。
+
+- 失敗したら、画面・フォーカス・スタックのどれも変えない。
+- 開いたバッファは、`open` と同じく一覧（`:ls`）に残し、`step_out` しても閉じない（ユーザーが後で見返せるように）。
+- ユーザーのジャンプリストには、`open` と同じく移動する前の位置を 1 つ残す。
+- LSP の待ち時間は `setup({ lsp_timeout_ms = 5000 })`。既定の 5 秒は、MCP の上限（10 秒）より短くするため。`setup()` なしでも 5 秒。
 
 ### `step_out()`
-1. `state.stack` から取り出し、そのファイル・位置・フォーカス範囲に戻す。
-2. スタックが空ならエラーを返す。
-3. 戻り値：`{ file, line, depth = 残りのスタックの深さ }`
 
-### `references(symbol?)`
-- `textDocument/references` を同期で取得し、`{file, line, text}[]` を返す。移動はしない。
+1. `state.stack` のいちばん上を取り出し、そのバッファを `state.win` に表示して、カーソル・スクロール位置・フォーカスを戻す。
+2. スタックが空なら `STACK_EMPTY`。戻り先のバッファがアンロードされていたら、同じファイルを開き直す。ファイルもなくなっていたら、その段を捨てて `FILE_NOT_FOUND` を返す（次の `step_out` で、その下の段に戻れる）。
+3. 積んだ後に編集されて行がずれても戻れるように、位置とフォーカスは extmark（名前空間 `explore_with_ai_stack`）で追う。
+4. 戻り値：`{ file, line, col, symbol?, depth, focus? }`（`depth` は残りの深さ、`focus` は `get_location` と同じ形）
+
+### `references({ symbol, line?, occurrence? })`
+
+- 位置の決め方とクライアントの選び方は `step_in` と同じ（対応するメソッドは `textDocument/references`、`includeDeclaration = false`）。移動はしない。
+- 戻り値：`{ references = { { file, line, text } }, total }`。ファイル、行の順に並べて 100 件まで。`total` は全部の件数。0 件はエラーではない。
+
+### `nav` の部品
+
+- `definition(buf, line, col, timeout_ms)` / `references(...)`：`line` は 1 始まり、`col` は 0 始まりのバイト位置。戻り値は `{ path, line, col }[]`。失敗は `errors.raise` で投げる。
+- `function_range(buf, line, col)`：位置を囲む、いちばん内側の **名前のある** 関数の `start, end`（1 始まり）。関数の外でも、型・変数・定数の宣言の中なら、その宣言の範囲（Go の `type_declaration` など、ファイルの直下にあるノード）。パーサーがなければ前後 15 行（バッファの中に収める）。
 
 ### `focus(ranges)`
 
@@ -282,7 +298,7 @@ view = {
 ```lua
 state = {
   win = nil,             -- AI が操作するウィンドウ
-  stack = {},            -- step_in の履歴: { file, line, col, range }
+  stack = {},            -- step_in の履歴: { buf, path, mark, topline, focus = { { first, last, words } } }。位置は extmark の id
   current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } } }
   annotations = {},      -- id -> { buf, extmark_id, text, position }
   next_annotation = 1,   -- 次の解説の id
