@@ -65,19 +65,19 @@
 
 ## 完了条件
 
-- [ ] `nvim_expand { symbol = "Fprintln" }` で、呼び出し行の直下に `Fprintln` の本体が展開され、見出しと `│` と背景色で深さが分かる
-- [ ] 展開の中の呼び出しを、さらに展開できる（`Println` → `Fprintln` → `doPrintln` → `printArg` の 3 段）
-- [ ] 展開した行の上でカーソルを 1 行ずつ動かせ、`gd` で元のファイルの定義へ飛べる
-- [ ] `statuscolumn` に元のファイルの行番号が出る。`q` で、元のバッファ・カーソル・スクロール位置・`statuscolumn` が元どおりになる
-- [ ] `zc` で、中の展開ごとまとめて閉じる
-- [ ] `nvim_view_rows` で、AI がビューの中身をツリーとして読める
-- [ ] ビューに何をしても、元のファイルと読み込んだ定義のファイルの `&modified` が 0 のまま
-- [ ] テスト
+- [x] `nvim_expand { symbol = "Fprintln" }` で、呼び出し行の直下に `Fprintln` の本体が展開され、見出しと `│` と背景色で深さが分かる
+- [x] 展開の中の呼び出しを、さらに展開できる（`Println` → `Fprintln` → `doPrintln` → `printArg` の 3 段）
+- [x] 展開した行の上でカーソルを 1 行ずつ動かせ、`gd` で元のファイルの定義へ飛べる
+- [x] `statuscolumn` に元のファイルの行番号が出る。`q` で、元のバッファ・カーソル・スクロール位置・`statuscolumn` が元どおりになる
+- [x] `zc` で、中の展開ごとまとめて閉じる
+- [x] `nvim_view_rows` で、AI がビューの中身をツリーとして読める
+- [x] ビューに何をしても、元のファイルと読み込んだ定義のファイルの `&modified` が 0 のまま
+- [x] テスト
   - Lua：`rows` の挿入と削除（入れ子・閉じたあとに別の場所を展開）、位置の変換（両方向・同じ行が複数）
   - Go：gopls を使う結合テスト（3 段の展開と、閉じる・戻る）
 
 ## 未決事項（決定済み）
 
-- [x] ビューの中の `nvim_focus` / `nvim_annotate`：Phase 4 では使えない（`VIEW_OPEN`）。Phase 5 で考える
+- [x] ビューの中の `nvim_focus` / `nvim_annotate`：Phase 4 では使えない（`VIEW_OPEN`）。Phase 5 では扱わず、[backlog.md](backlog.md) に移した
 - [x] ビューを開いている間の `nvim_step_in`：`VIEW_OPEN`。黙って閉じない
 - [x] 同じ関数を 2 か所で展開したとき：見出しに展開の id を出して区別する
