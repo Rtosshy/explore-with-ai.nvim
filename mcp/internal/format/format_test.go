@@ -87,8 +87,13 @@ func TestNextHint(t *testing.T) {
 	for _, tt := range []struct{ tool, suggested string }{
 		{"nvim_where", "nvim_read"},
 		{"nvim_read", "nvim_focus"},
-		{"nvim_open", "nvim_read"},
-		{"nvim_focus", "nvim_read"},
+		{"nvim_open", "nvim_annotate"},
+		{"nvim_focus", "nvim_annotate"},
+		{"nvim_annotate", "nvim_annotation_list"},
+		{"nvim_annotation_update", "nvim_annotation_list"},
+		{"nvim_annotation_remove", "nvim_where"},
+		{"nvim_annotation_list", "nvim_annotation_update"},
+		{"nvim_clear", "nvim_where"},
 	} {
 		t.Run(tt.tool, func(t *testing.T) {
 			got := NextHint(tt.tool)
@@ -105,16 +110,19 @@ func TestNextHintUnknownTool(t *testing.T) {
 	}
 }
 
-func TestHintsOnlyNamePhaseOneTools(t *testing.T) {
+func TestHintsOnlyNameAvailableTools(t *testing.T) {
 	toolName := regexp.MustCompile(`nvim_[a-zA-Z0-9_]+`)
 	for _, hint := range []string{
 		NextHint("nvim_where"), NextHint("nvim_read"), NextHint("nvim_open"), NextHint("nvim_focus"),
+		NextHint("nvim_annotate"), NextHint("nvim_annotation_list"), NextHint("nvim_annotation_update"),
+		NextHint("nvim_annotation_remove"), NextHint("nvim_clear"),
 		Error("NOT_CONNECTED", ""), Error("PROTOCOL_MISMATCH", ""), Error("INVALID_ARGS", ""),
 		Error("FILE_NOT_FOUND", ""), Error("SYMBOL_NOT_FOUND", ""),
 	} {
 		for _, tool := range toolName.FindAllString(hint, -1) {
 			switch tool {
-			case "nvim_where", "nvim_read", "nvim_open", "nvim_focus":
+			case "nvim_where", "nvim_read", "nvim_open", "nvim_focus",
+				"nvim_annotate", "nvim_annotation_list", "nvim_annotation_update", "nvim_annotation_remove", "nvim_clear":
 			default:
 				t.Errorf("unexpected tool %q in %q", tool, hint)
 			}

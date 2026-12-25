@@ -82,10 +82,11 @@ func TestFormattersAcceptOddResults(t *testing.T) {
 	odd := []any{nil, "x", true, -1.5, math.MaxFloat64, uint64(math.MaxUint64), []any{nil, 1}, fields{"start": "x"}}
 	for name, render := range map[string]func(_, _ map[string]any) string{
 		"where": Where, "read": Read, "open": Open, "focus": Focus,
+		"annotate": Annotate, "list": AnnotationList, "update": AnnotationUpdate, "remove": AnnotationRemove, "clear": Clear,
 	} {
 		for _, value := range odd {
 			result := fields{}
-			for _, key := range []string{"file", "line", "symbol", "word", "focus", "ranges", "lines", "start", "end", "next", "total"} {
+			for _, key := range []string{"file", "line", "symbol", "word", "focus", "ranges", "lines", "start", "end", "next", "total", "annotations", "hidden", "id", "text", "position", "scope"} {
 				result[key] = value
 			}
 			if got := render(result, result); strings.TrimSpace(got) == "" {
@@ -94,6 +95,57 @@ func TestFormattersAcceptOddResults(t *testing.T) {
 		}
 		if got := render(nil, nil); strings.TrimSpace(got) == "" {
 			t.Errorf("%s returned nothing for nil", name)
+		}
+	}
+}
+
+func TestAnnotate(t *testing.T) {
+	result := fields{"id": uint64(3), "file": "print.go", "line": int64(306), "position": "above", "hidden": false}
+	if got := Annotate(nil, result); got != "annotation 3 added above print.go:306" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestHiddenAnnotations(t *testing.T) {
+	for name, render := range map[string]func(_, _ map[string]any) string{"annotate": Annotate, "list": AnnotationList, "update": AnnotationUpdate} {
+		t.Run(name, func(t *testing.T) {
+			got := render(nil, fields{"hidden": true})
+			if !strings.Contains(got, "user has hidden annotations") || !strings.Contains(got, "Do not ask the user to look") {
+				t.Fatalf("missing visibility warning in %q", got)
+			}
+		})
+	}
+}
+
+func TestAnnotationList(t *testing.T) {
+	result := fields{"annotations": []any{
+		fields{"id": int64(3), "file": "print.go", "line": int64(306), "position": "above", "text": "First\nline two"},
+		fields{"id": uint64(7), "file": "main.go", "line": int64(2), "position": "below", "text": "Second"},
+	}}
+	const want = "annotation 3 above print.go:306: First\nline two\nannotation 7 below main.go:2: Second"
+	if got := AnnotationList(nil, result); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestEmptyAnnotationList(t *testing.T) {
+	if got := AnnotationList(nil, fields{"annotations": []any{}}); got != "There are no annotations." {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestClear(t *testing.T) {
+	for _, tt := range []struct {
+		args fields
+		want string
+	}{
+		{fields{}, "cleared focus and annotations"},
+		{fields{"scope": "all"}, "cleared focus and annotations"},
+		{fields{"scope": "focus"}, "cleared focus"},
+		{fields{"scope": "annotations"}, "cleared annotations"},
+	} {
+		if got := Clear(tt.args, nil); got != tt.want {
+			t.Errorf("Clear(%v) = %q, want %q", tt.args, got, tt.want)
 		}
 	}
 }

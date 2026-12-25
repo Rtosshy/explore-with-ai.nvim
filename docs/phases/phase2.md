@@ -14,7 +14,7 @@ AI の解説を **ファイルに書き込まずに** コードの間へ表示�
 | `core/annot.lua` | `virt_lines` の extmark の追加・更新・削除。先頭の目印（`▍` など）、対象行のインデントに揃える、`above` / `below` |
 | `api.lua` | `annotate`（`focus` を同時に指定できる） / `update_annotation` / `remove_annotation` / `clear_annotations` / `list_annotations` / `clear` |
 | `state.lua` | `annotations`（id → `{ buf, extmark_id, text, position }`）。折り返す前の元のテキストを持つ |
-| `init.lua` | `ExploreWithAiAnnotation` / `ExploreWithAiAnnotationSign` の定義。`WinResized` / `VimResized` で全部の解説を折り返し直す |
+| `init.lua` | `ExploreWithAiAnnotation` / `ExploreWithAiAnnotationSign` の定義。本文の幅や行が変わったら解説を描き直す |
 
 仕様の [解説まわりの注意点](../spec/lua.md#解説まわりの注意点) にある問題はすべてこのフェーズで対応する。
 
@@ -73,6 +73,6 @@ AI の解説を **ファイルに書き込まずに** コードの間へ表示�
 
 ## 未決事項
 
-- [ ] 解説の目印（`▍` / `🤖` など）と、初期の色
-- [ ] 1 つの行に複数の解説を付けたときの並び順（付けた順か、id 順か）
-- [ ] `<leader>ah` で隠している間に AI が `annotate` したら、表示に戻すか、隠したままにするか
+- [x] 解説の目印と、初期の色 → `▍` と緑系の斜体（絵文字は端末によって幅がずれることがある）
+- [x] 1 つの行に複数の解説を付けたときの並び順 → 付けた順（id 順と同じ）に上から
+- [x] `<leader>ah` で隠している間に AI が `annotate` したとき → 隠したままにし、隠れていることを AI に返す

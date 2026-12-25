@@ -2,6 +2,7 @@
 local M = {}
 
 local nvim = vim.api
+local annot = require("explore_with_ai.core.annot")
 local errors = require("explore_with_ai.errors")
 local nav = require("explore_with_ai.core.nav")
 local state = require("explore_with_ai.state")
@@ -11,6 +12,15 @@ local function optional(value)
     return value
   end
   return nil
+end
+
+-- Unlike `or`, this does not take false for an omitted argument.
+local function default(value, fallback)
+  value = optional(value)
+  if value == nil then
+    return fallback
+  end
+  return value
 end
 
 local function invalid(arg, reason)
@@ -127,6 +137,22 @@ local function current_focus()
   return { file = filename(current.buf), ranges = ranges }
 end
 
+--- The IDs of the annotations, oldest first. Forgets those whose buffer was
+--- unloaded: their marks are gone, and Neovim would hand out the same mark IDs
+--- again.
+local function annotation_ids(buf)
+  local ids = {}
+  for id, item in pairs(state.annotations) do
+    if not annot.line(item.buf, item.extmark_id) then
+      state.annotations[id] = nil
+    elseif buf == nil or item.buf == buf then
+      ids[#ids + 1] = id
+    end
+  end
+  table.sort(ids)
+  return ids
+end
+
 ---@param params table
 ---@return table
 function M.get_location(params)
@@ -140,7 +166,7 @@ function M.get_location(params)
     end
   end)
   result.focus = current_focus()
-  result.annotations = 0
+  result.annotations = #annotation_ids()
   result.depth = 0
   state.win = win
   return result
@@ -309,8 +335,7 @@ function M.read_range(params)
   return result
 end
 
-local function validate_range(range, i, total)
-  local arg = ("ranges[%d]"):format(i)
+local function validate_range(range, arg, total)
   if type(range) ~= "table" then
     invalid(arg, "expected a range")
   end
@@ -329,11 +354,26 @@ local function validate_range(range, i, total)
   return { start = first, ["end"] = last, symbol = symbol, occurrence = occurrence }
 end
 
-local function apply(win, ranges)
-  local result, miss = require("explore_with_ai.core.focus").apply(win, ranges)
-  if not result then
+local function validate_ranges(ranges, arg, win)
+  if type(ranges) ~= "table" or not vim.islist(ranges) or #ranges == 0 then
+    invalid(arg, "expected a non-empty list")
+  end
+  local buf = nvim.nvim_win_get_buf(win)
+  local total = nvim.nvim_buf_line_count(buf)
+  local valid = {}
+  for i, range in ipairs(ranges) do
+    valid[i] = validate_range(range, ("%s[%d]"):format(arg, i), total)
+  end
+  local found, miss = require("explore_with_ai.core.focus").resolve(buf, valid)
+  if not found then
     errors.raise("SYMBOL_NOT_FOUND", "Symbol not found: " .. miss.symbol, miss)
   end
+  return valid
+end
+
+-- The ranges must have passed validate_ranges() or name no symbol.
+local function apply(win, ranges)
+  local result = assert(require("explore_with_ai.core.focus").apply(win, ranges))
   local buf = nvim.nvim_win_get_buf(win)
   state.current = { buf = buf, ranges = result.ranges }
   state.win = win
@@ -343,21 +383,17 @@ end
 ---@param params table
 ---@return table
 function M.focus(params)
-  if type(params.ranges) ~= "table" or not vim.islist(params.ranges) or #params.ranges == 0 then
-    invalid("ranges", "expected a non-empty list")
-  end
   local win = target()
-  local total = nvim.nvim_buf_line_count(nvim.nvim_win_get_buf(win))
-  local ranges = {}
-  for i, range in ipairs(params.ranges) do
-    ranges[i] = validate_range(range, i, total)
-  end
-  return apply(win, ranges)
+  return apply(win, validate_ranges(params.ranges, "ranges", win))
+end
+
+local function drop_focus()
+  require("explore_with_ai.core.focus").clear()
+  state.current = nil
 end
 
 local function clear(win)
-  require("explore_with_ai.core.focus").clear()
-  state.current = nil
+  drop_focus()
   state.win = win
   vim.cmd.redraw()
 end
@@ -481,6 +517,184 @@ function M.open(params)
     clear(win)
   end
   return position(win)
+end
+
+---@param buf? integer only this buffer
+function M.redraw_annotations(buf)
+  local items = {}
+  for _, id in ipairs(annotation_ids(buf)) do
+    local item = state.annotations[id]
+    items[item.buf] = items[item.buf] or {}
+    table.insert(items[item.buf], item)
+  end
+  -- A buffer that just lost its last annotation still has to be cleaned up.
+  if buf and not items[buf] then
+    items[buf] = {}
+  end
+  for each, list in pairs(items) do
+    if state.hidden or #list == 0 then
+      annot.erase(each)
+      state.drawn[each] = nil
+    else
+      state.drawn[each] = annot.draw(each, list, state.win, state.drawn[each])
+    end
+  end
+end
+
+--- Called on every redraw, so it has to be fast.
+---@param buf integer
+---@return boolean
+function M.annotations_are_stale(buf)
+  if not nvim.nvim_buf_is_loaded(buf) then
+    state.drawn[buf] = nil
+  end
+  local drawn = state.drawn[buf]
+  return drawn ~= nil and annot.is_stale(buf, drawn, state.win)
+end
+
+local function check_text(text)
+  if type(text) ~= "string" or not text:find("%S") or text:find("%z") then
+    invalid("text", "expected text that is not blank")
+  end
+  return text
+end
+
+local function find_annotation(id)
+  integer("id", id)
+  local item = state.annotations[id]
+  if not item or not annot.line(item.buf, item.extmark_id) then
+    invalid("id", ("no annotation %d"):format(id))
+  end
+  return item
+end
+
+local function describe(id)
+  local item = state.annotations[id]
+  return {
+    id = id,
+    file = filename(item.buf),
+    line = annot.line(item.buf, item.extmark_id),
+    position = item.position,
+  }
+end
+
+-- Tells the AI not to point at something the user cannot see.
+local function with_hidden(result)
+  result.hidden = state.hidden or nil
+  return result
+end
+
+---@param params table
+---@return table
+function M.annotate(params)
+  local line = integer("line", params.line)
+  local text = check_text(params.text)
+  local above_or_below = default(params.position, "above")
+  if above_or_below ~= "above" and above_or_below ~= "below" then
+    invalid("position", 'expected "above" or "below"')
+  end
+  local win = target()
+  local buf = nvim.nvim_win_get_buf(win)
+  integer("line", line, nvim.nvim_buf_line_count(buf))
+  local focus = optional(params.focus)
+  if focus ~= nil and type(focus) ~= "table" then
+    invalid("focus", "expected an object with ranges")
+  end
+  local ranges = focus and validate_ranges(focus.ranges, "focus.ranges", win)
+
+  annotation_ids() -- before new marks can take the IDs of lost ones
+  local id = state.next_annotation
+  state.next_annotation = id + 1
+  state.annotations[id] =
+    { buf = buf, extmark_id = annot.track(buf, line), text = text, position = above_or_below }
+  state.win = win
+  annot.open_folds(win, line)
+  annot.define_highlights() -- setup() may not have run
+  M.redraw_annotations(buf)
+  -- After drawing, so that the annotation's height counts for the view.
+  if ranges then
+    apply(win, ranges)
+  end
+  vim.cmd.redraw()
+  return with_hidden(describe(id))
+end
+
+---@param params table
+---@return table
+function M.update_annotation(params)
+  local item = find_annotation(params.id)
+  item.text = check_text(params.text)
+  M.redraw_annotations(item.buf)
+  vim.cmd.redraw()
+  return with_hidden(describe(params.id))
+end
+
+local function remove(ids)
+  local bufs = {}
+  for _, id in ipairs(ids) do
+    local item = state.annotations[id]
+    annot.untrack(item.buf, item.extmark_id)
+    state.annotations[id] = nil
+    bufs[item.buf] = true
+  end
+  for buf in pairs(bufs) do
+    M.redraw_annotations(buf)
+  end
+  vim.cmd.redraw()
+  return { removed = #ids }
+end
+
+---@param params table
+---@return table
+function M.remove_annotation(params)
+  find_annotation(params.id)
+  return remove({ params.id })
+end
+
+---@param params table
+---@return table
+function M.list_annotations(params)
+  local list = {}
+  for i, id in ipairs(annotation_ids()) do
+    list[i] = describe(id)
+    list[i].text = state.annotations[id].text
+  end
+  return { annotations = list, hidden = state.hidden }
+end
+
+local function check_scope(scope, allowed)
+  scope = default(scope, "all")
+  if not vim.list_contains(allowed, scope) then
+    invalid("scope", "expected one of " .. table.concat(allowed, ", "))
+  end
+  return scope
+end
+
+---@param params table
+---@return table
+function M.clear_annotations(params)
+  local scope = check_scope(params.scope, { "buffer", "all" })
+  return remove(annotation_ids(scope == "buffer" and nvim.nvim_win_get_buf(target()) or nil))
+end
+
+---@param params table
+---@return table
+function M.clear(params)
+  local scope = check_scope(params.scope, { "focus", "annotations", "all" })
+  if scope ~= "annotations" then
+    drop_focus()
+  end
+  return remove(scope == "focus" and {} or annotation_ids())
+end
+
+--- Hides or shows all annotations without forgetting them. For the user's
+--- keymap, not for the AI.
+---@return boolean hidden
+function M.toggle_annotations()
+  state.hidden = not state.hidden
+  M.redraw_annotations()
+  vim.cmd.redraw()
+  return state.hidden
 end
 
 return M

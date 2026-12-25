@@ -56,7 +56,7 @@ lua/explore_with_ai/
 - `state.win` のカーソルの位置。`line` は 1 始まり、`col` は 1 始まりのバイト位置。`word` はカーソル下の単語。
 - `symbol`：位置を囲む関数の名前。treesitter で親のノードをたどり、関数のノードの `name` から取る。パーサーがない・関数の外・名前がないときは入れない。
 - `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。範囲は extmark で追っているので、上に行が増減しても今の行番号になる。範囲の行がすべて消えたら、残っているいちばん近い行になる。
-- `annotations` / `depth` は、作るフェーズまでは `0`。
+- `annotations`：すべてのバッファの解説の数。`depth` は、作るフェーズまでは `0`。
 
 ### `read_range(file?, start, end)`
 
@@ -167,18 +167,64 @@ lua/explore_with_ai/
    - **`virt_lines` は自動で折り返されない**（200 文字の解説も画面上は 1 行のままで、はみ出た部分は表示されない）。そのため Lua 側で分割する。
    - `width = nvim_win_get_width(win) - textoff`。`textoff` は `vim.fn.getwininfo(win)[1].textoff`（行番号列と sign 列の幅）。
    - 幅の計算は `vim.fn.strdisplaywidth` を使う。日本語は 1 文字で 2 マス使う。
-2. 対象行のインデント（`vim.fn.indent(line)`）ぶん空白を先頭に入れ、先頭に `▍` などの目印を付ける。
-3. `nvim_buf_set_extmark(buf, ns_annot, line-1, 0, { virt_lines = ..., virt_lines_above = (position == "above"), id = ... })`
-4. `state.annotations[id] = { buf, line, text, position }` を保存する。元のテキストを持っておき、幅が変わったら折り返しをやり直す。
-5. 戻り値：`{ id }`
+   - `layout.wrap(text, width)` は行のリストを返す。決まりは次のとおり。
+     - 改行（`\n`。`\r\n` も同じ）でまず分け、空の行は空の行のまま残す。
+     - 幅に収まらない行は、収まる範囲の最後の空白で折り返し、折り返した所の空白は捨てる。空白がなければ文字の間で切る。日本語の文字の前後は、空白がなくても折り返してよい。
+     - 結合文字や絵文字の組は途中で切らない。1 文字だけで幅を超えるときは、その 1 文字を 1 行にする。
+     - 行の先頭の空白（箇条書きの字下げなど）は残す。字下げの後に 1 文字も入らない幅なら、字下げを捨てる。タブは空白 4 つに置き換える（仮想行ではタブの幅が決まらないため）。
+2. 各行の先頭に、対象行のインデント（表示幅）ぶんの空白と、目印 `▍ ` を付ける。折り返しの幅は、その分を引いたもの。引いた残りが 20 マスより狭くなるなら、インデントを減らす。
+3. 位置だけを追う extmark（名前空間 `explore_with_ai_annot`）を対象行に置き、`state.annotations[id]` に保存する。`id` は 1 からの連番で、消しても使い回さない。
+4. **描く**：表示用の名前空間（`explore_with_ai_annot_view`）に、**行と `position` の組ごとに 1 つ** の extmark を置き、その行の解説を id の順（付けた順）に全部入れる。
+   - 解説ごとに `virt_lines` の extmark を置くと、同じ行での並びが決まらない（nvim v0.12.7 で確認。`priority` を付けても決まらない）。
+   - 描き直すときは、そのバッファの表示用の名前空間を消し、`state` と位置の extmark から作り直す。元のテキストを持っているので、幅が変わっても折り返しをやり直せる。
+5. 戻り値：`{ id, file, line, position }`
 
-- **再描画**：`WinResized` / `VimResized` の autocmd で、すべての解説を `layout.wrap` し直して extmark を更新する（同じ `id` を指定して `set_extmark` すれば上書きされる）。
+- **引数**：`annotate({ line, text, position?, focus? })`。`line` は `state.win` のバッファの行。`text` は空白だけにできない。`position` は `above`（既定）か `below`。`focus` は `api.focus` の引数と同じ形。
+- **`focus` を一緒に渡したとき**：先に `focus` の引数と `symbol` を確かめ、間違っていれば何も変えずにエラーを返す。その後、解説を描いてから `focus` を当てる（解説の高さも含めて画面に収めるため）。
+- **`focus` がないとき**：スクロールもカーソルも動かさない。ただし対象の行が閉じた fold の中なら、その部分だけ開く。
+- **幅**：`state.win` がそのバッファを表示していればその幅、していなければ、そのバッファを表示している最初のウィンドウの幅を使う。どこにも表示されていなければ、次に表示されたとき（`BufWinEnter`）に描く。
+- **描き直し**：画面の更新のたびに（decoration provider の `on_end`）、最後に描いたときの `changedtick` と本文の幅（`textoff` を引いたもの）を比べ、違えば `vim.schedule` で描き直す。登録は `setup()`。
+  - ウィンドウの幅だけでなく、LSP などの sign 列や行番号の列が後から現れたとき、行の削除で 2 つの解説が同じ行に集まったときも、これで直る（どれも `WinResized` では分からない）。
+  - `BufWinEnter` でも描き直す（そのあとに nvim が `topfill` を 0 に戻すので、やはり `vim.schedule` で遅らせる）。
+
+### 解説の管理
+
+| API | 動き |
+|---|---|
+| `update_annotation({ id, text })` | テキストだけを差し替える。並び順と位置は変わらない。戻り値は `annotate` と同じ |
+| `remove_annotation({ id })` | 1 つ消す |
+| `list_annotations()` | `{ annotations = { { id, file, line, text, position } }, hidden }`。id の順。`line` は位置の extmark から取り直した、いまの行 |
+| `clear_annotations({ scope? })` | `buffer`（`state.win` のバッファ）か `all`（既定） |
+| `clear({ scope? })` | `focus` / `annotations` / `all`（既定）。MCP の `nvim_clear` と `<leader>ac` が使う |
+
+- 消す API の戻り値は `{ removed }`（消した解説の数）。
+- ない `id` は `INVALID_ARGS`（`data.arg = "id"`）。
+- 解説はバッファと一緒に消える。バッファがアンロードされたら、その解説は `state` からも取り除く。`:e` や `autoread` での読み直しでは残る（nvim が extmark を同じ行番号に残すため。ディスク上で行がずれていれば、解説の場所もずれる）。
+
+### 解説を隠す（`<leader>ah`）
+
+- `state.hidden` を切り替え、すべてのバッファの表示用の名前空間を消すか、描き直す。位置の extmark は残すので、隠している間に行が動いてもずれない。
+- **隠している間に AI が `annotate` しても、隠したままにする**（ユーザーが隠したものを AI が戻さない）。`annotate`・`update_annotation`・`list_annotations` の戻り値に `hidden = true` を入れ、AI に分かるようにする。
+
+### キーマップ
+
+```lua
+require("explore_with_ai").setup({
+  keymaps = {
+    toggle_annotations = "<leader>ah", -- 解説の表示・非表示
+    clear = "<leader>ac",              -- 解説とフォーカスをすべて消す
+  },
+})
+```
+
+- 上の値が既定。値を `false` にするとそのキーだけを、`keymaps = false` で全部を登録しない。
+- ノーマルモードだけに `desc` 付きで登録する。同じキーにユーザーの割り当てがすでにあれば、上書きせずに登録しない（既定のキーのときだけ。`setup()` で指定されたキーは登録する）。
 
 ### 解説まわりの注意点
 
 | 問題 | 対応 |
 |---|---|
-| **1 行目の上に置いた解説が見えない**（`virt_lines_above` を 1 行目に付けても、`topline = 1` のままだと表示されない） | `vim.fn.winrestview({ topline = 1, topfill = 解説の行数 })` を実行する |
+| **1 行目の上に置いた解説が見えない**（`virt_lines_above` を 1 行目に付けても、`topline = 1` のままだと表示されない） | 描いたあと、そのバッファを表示していて `topline` が 1 のウィンドウで、`vim.fn.winrestview({ topfill = 1 行目の上の仮想行の数 })` を実行する。`gg` などで先頭に戻ったときも nvim は 0 のままにするので、`WinScrolled` で同じことをする（`<C-e>` で送って隠すことはできる） |
 | **閉じた fold の中の解説は表示されない**（fold が丸ごと 1 行になる） | ユーザーが自分で畳んだ場合も同じことが起きる。`annotate` / `focus` のときに、対象の行が閉じた fold の中にあれば（`foldclosed(line) ~= -1`）、`:{行}foldopen` でその部分だけ開く |
 | 解説の行には行番号が付かず、`j` / `k` でも止まらない | 仕様どおり（読むための表示なので） |
 | 解説の付いた行をユーザーが編集・削除した場合 | extmark は行に追従する。行が消えると extmark は消えずに隣の行へ寄るので、`state` 側の行番号は `nvim_buf_get_extmark_by_id` で取り直す |
@@ -225,8 +271,8 @@ view = {
 |---|---|---|
 | `ExploreWithAiFocusLine` | フォーカス範囲の行の背景 | `Normal` の `bg` を少しだけ明るく（ライトテーマなら暗く）した色を計算する。`CursorLine` と同じ色にならないようにずらす。cterm の色は `CursorLine` のものを写す。`Normal` に `bg` がない（透過の端末など）ときは `CursorLine` にリンク |
 | `ExploreWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字（cterm の色も付ける） |
-| `ExploreWithAiAnnotation` | 解説 | 緑系のイタリック |
-| `ExploreWithAiAnnotationSign` | 解説の先頭の目印 | `DiagnosticInfo` にリンク |
+| `ExploreWithAiAnnotation` | 解説 | 緑系のイタリック。`background` に合わせて明るさを変える（`ExploreWithAiFocusLineAuto` と同じやり方で、内部用のグループにリンクする） |
+| `ExploreWithAiAnnotationSign` | 解説の先頭の目印（`▍`） | `DiagnosticInfo` にリンク |
 
 カラースキームを切り替えても消えないように、`ColorScheme` と `OptionSet background` の autocmd で定義し直す（カラースキームを指定していないと、`background` を変えても `ColorScheme` は発火しない）。`ExploreWithAiFocusLine` の色もここで計算し直す。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
 
@@ -242,6 +288,9 @@ state = {
   stack = {},            -- step_in の履歴: { file, line, col, range }
   current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } } }
   annotations = {},      -- id -> { buf, extmark_id, text, position }
+  next_annotation = 1,   -- 次の解説の id
+  hidden = false,        -- 解説を隠しているか
+  drawn = {},            -- buf -> 最後に描いたときの条件（changedtick・本文の幅など）。描き直すかどうかの判断に使う
 }
 ```
 

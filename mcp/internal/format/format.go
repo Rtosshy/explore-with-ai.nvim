@@ -63,11 +63,15 @@ func NextHint(tool string) string {
 	case "nvim_where":
 		return "next: use nvim_read to inspect the lines around the cursor"
 	case "nvim_read":
-		return "next: use nvim_open to show the file or nvim_focus to highlight lines in the current buffer"
-	case "nvim_open":
-		return "next: use nvim_read to inspect nearby lines"
-	case "nvim_focus":
-		return "next: use nvim_read to inspect the highlighted lines"
+		return "next: use nvim_open to show the file or nvim_focus to highlight lines in the reading window"
+	case "nvim_open", "nvim_focus":
+		return "next: use nvim_annotate to explain the code in 3 to 5 lines of plain text"
+	case "nvim_annotate", "nvim_annotation_update":
+		return "next: use nvim_annotation_list to review explanations or nvim_read to continue reading"
+	case "nvim_annotation_list":
+		return "next: use nvim_annotation_update or nvim_annotation_remove for outdated explanations"
+	case "nvim_annotation_remove", "nvim_clear":
+		return "next: use nvim_where to check the reading window"
 	default:
 		return ""
 	}

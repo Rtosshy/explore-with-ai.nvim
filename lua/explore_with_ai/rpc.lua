@@ -31,6 +31,12 @@ local methods = {
   open = api.open,
   focus = api.focus,
   clear_focus = api.clear_focus,
+  annotate = api.annotate,
+  update_annotation = api.update_annotation,
+  remove_annotation = api.remove_annotation,
+  list_annotations = api.list_annotations,
+  clear_annotations = api.clear_annotations,
+  clear = api.clear,
 }
 
 function methods.hello()
