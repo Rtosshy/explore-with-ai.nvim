@@ -99,7 +99,7 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 - **パス**：絶対パスか、nvim の cwd を基準にした相対パス。解決は Lua 側で行う。
 - **結果**：
   - `content`：AI が読むテキスト。コードは `行番号│コード` の形にする。最後に **次にできる操作** を 1 行添える。
-  - `structuredContent`：Lua の結果をそのまま JSON で入れる（テストや、ほかのクライアントのため）。
+  - `structuredContent` は返さない。Claude Code はこれがあると `content` の代わりに JSON だけをモデルに渡すので、行番号と「次にできる操作」が AI に届かず、AI が行を数え間違える。
 - **エラー**：ツールの実行エラーは、`isError: true` とエラーコード・メッセージ・ヒントのテキストで返す（AI が読んで別の方法を試せるように）。引数がスキーマに合わないときも、nvim には送らずに `isError: true` で返す（SDK がスキーマと照らし合わせる）。JSON-RPC のエラーになるのは、知らないツール名のときなど。
 - **annotations**：画面を変えるだけでファイルは変えないので、全ツールで `destructiveHint: false`。読むだけのツール（`nvim_where` / `nvim_read` / `nvim_annotation_list` / `nvim_references` / `nvim_view_rows`）は `readOnlyHint: true`。
 
