@@ -109,7 +109,7 @@ end
 --- Virtual lines above line 1 stay hidden while line 1 is at the top of the
 --- window, unless 'topfill' makes room for them.
 ---@param win integer
-local function show_above_first_line(win)
+function M.show_above_first_line(win)
   vim.api.nvim_win_call(win, function()
     local view = vim.fn.winsaveview()
     if view.topline ~= 1 then
@@ -129,19 +129,62 @@ function M.erase(buf)
   end
 end
 
+---@param buf integer
+---@param preferred? integer
+---@return integer? win the window whose width counts
+---@return integer? width screen cells of its text area
+---@return integer[] wins all windows that show the buffer
+local function choose_window(buf, preferred)
+  local wins = vim.api.nvim_buf_is_loaded(buf) and vim.fn.win_findbuf(buf) or {}
+  local win = vim.list_contains(wins, preferred) and preferred or wins[1]
+  if win == nil then
+    return nil, nil, wins
+  end
+  local width = vim.api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
+  return win, width, wins
+end
+
+--- What the drawing of a buffer depends on.
+---@class explore_with_ai.core.annot.Drawn
+---@field tick? integer
+---@field width? integer nil when no window showed the buffer
+---@field tabs? string the options that decide how wide a tab in the indent is
+---@field above_first? integer virtual lines above line 1
+
+---@param buf integer
+---@return string
+local function tab_options(buf)
+  return vim.bo[buf].tabstop .. ":" .. vim.bo[buf].vartabstop
+end
+
+--- Whether a buffer has to be drawn again: its text changed, or the room for
+--- text did, which also happens when a sign or number column appears.
+---@param buf integer
+---@param drawn explore_with_ai.core.annot.Drawn
+---@param preferred? integer as for draw()
+---@return boolean
+function M.is_stale(buf, drawn, preferred)
+  local _, width = choose_window(buf, preferred)
+  return width ~= nil
+    and (
+      width ~= drawn.width
+      or vim.api.nvim_buf_get_changedtick(buf) ~= drawn.tick
+      or tab_options(buf) ~= drawn.tabs
+    )
+end
+
 --- Redraws the annotations of a buffer. Draws nothing while no window shows it.
 ---@param buf integer
 ---@param items explore_with_ai.core.annot.Item[] all of the buffer's, in the order to show them
 ---@param preferred? integer the window whose width counts, if it shows the buffer
-function M.draw(buf, items, preferred)
+---@param previous? explore_with_ai.core.annot.Drawn
+---@return explore_with_ai.core.annot.Drawn
+function M.draw(buf, items, preferred, previous)
   M.erase(buf)
-  local wins = vim.api.nvim_buf_is_loaded(buf) and vim.fn.win_findbuf(buf) or {}
-  if #wins == 0 or #items == 0 then
-    return
+  local win, width, wins = choose_window(buf, preferred)
+  if win == nil or #items == 0 then
+    return {}
   end
-  M.define_highlights()
-  local win = vim.list_contains(wins, preferred) and preferred or wins[1]
-  local width = vim.api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
 
   -- Neovim does not keep the order of several virt_lines extmarks on one line,
   -- so one extmark per line and position holds all of them.
@@ -163,11 +206,19 @@ function M.draw(buf, items, preferred)
       virt_lines_above = group.above,
     })
   end
-  if groups["1above"] then
+  local above_first = groups["1above"] and #groups["1above"].rows or 0
+  -- Not on every drawing: the user may have scrolled those lines away.
+  if above_first > 0 and above_first ~= (previous or {}).above_first then
     for _, shown in ipairs(wins) do
-      show_above_first_line(shown)
+      M.show_above_first_line(shown)
     end
   end
+  return {
+    tick = vim.api.nvim_buf_get_changedtick(buf),
+    width = width,
+    tabs = tab_options(buf),
+    above_first = above_first,
+  }
 end
 
 return M

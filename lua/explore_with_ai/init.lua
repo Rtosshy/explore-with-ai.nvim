@@ -41,25 +41,63 @@ local function setup_highlights()
   })
 end
 
---- Neovim does not wrap virtual lines, so their width has to follow the window.
+--- Draws annotations again when their lines or the room for them changed.
+--- Neovim has no event for a sign column that appears, so check on redraw.
 local function setup_redraw()
-  local group = vim.api.nvim_create_augroup("explore_with_ai_annotations", { clear = true })
+  local state = require("explore_with_ai.state")
+  local pending = {}
   local function redraw(buf)
-    local ok, err = pcall(require("explore_with_ai.api").redraw_annotations, buf)
-    if not ok then
-      vim.notify_once("explore-with-ai: annotations: " .. tostring(err), vim.log.levels.WARN)
+    if pending[buf] then
+      return
     end
+    pending[buf] = true
+    -- Extmarks cannot change during a redraw. BufWinEnter needs the delay too:
+    -- Neovim resets 'topfill' after it.
+    vim.schedule(function()
+      pending[buf] = nil
+      local ok, err = pcall(require("explore_with_ai.api").redraw_annotations, buf)
+      if not ok then
+        state.drawn[buf] = nil -- or every redraw would try again
+        vim.notify_once("explore-with-ai: annotations: " .. tostring(err), vim.log.levels.WARN)
+      end
+    end)
   end
-  vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
+  vim.api.nvim_set_decoration_provider(
+    vim.api.nvim_create_namespace("explore_with_ai_annot_redraw"),
+    {
+      -- Not on_win: a sign column that appears is known only after the redraw.
+      on_end = function()
+        for buf in pairs(state.drawn) do
+          if require("explore_with_ai.api").annotations_are_stale(buf) then
+            redraw(buf)
+          end
+        end
+      end,
+    }
+  )
+  local group = vim.api.nvim_create_augroup("explore_with_ai_annotations", { clear = true })
+  -- Neovim leaves virtual lines above line 1 hidden after a jump to the top.
+  -- Only on arrival: the user can still scroll them away.
+  vim.api.nvim_create_autocmd("WinScrolled", {
     group = group,
     callback = function()
-      redraw()
+      for key, change in pairs(vim.v.event) do
+        local win = tonumber(key)
+        if win and change.topline < 0 and vim.api.nvim_win_is_valid(win) then
+          if state.drawn[vim.api.nvim_win_get_buf(win)] then
+            require("explore_with_ai.core.annot").show_above_first_line(win)
+          end
+        end
+      end
     end,
   })
   vim.api.nvim_create_autocmd("BufWinEnter", {
     group = group,
     callback = function(args)
-      redraw(args.buf)
+      if state.drawn[args.buf] then
+        state.drawn[args.buf] = {}
+        redraw(args.buf)
+      end
     end,
   })
 end
@@ -80,6 +118,17 @@ local actions = {
   },
 }
 
+--- Removes the mappings of an earlier setup(), unless the user replaced them.
+---@param configured explore_with_ai.Keymaps|false
+local function remove_keymaps(configured)
+  for name, action in pairs(actions) do
+    local lhs = configured and configured[name]
+    if lhs and vim.fn.maparg(lhs, "n", false, true).callback == action.run then
+      vim.keymap.del("n", lhs)
+    end
+  end
+end
+
 ---@param configured explore_with_ai.Keymaps|false
 ---@param chosen table the keymaps the user passed to setup()
 local function setup_keymaps(configured, chosen)
@@ -94,6 +143,7 @@ end
 
 ---@param opts? explore_with_ai.Config
 function M.setup(opts)
+  remove_keymaps(M.config.keymaps)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
   setup_highlights()
   setup_redraw()

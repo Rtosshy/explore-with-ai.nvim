@@ -8,11 +8,13 @@
 ---@field annotations table<integer, explore_with_ai.state.Annotation>
 ---@field next_annotation integer IDs are never reused
 ---@field hidden boolean whether the user has hidden the annotations
+---@field drawn table<integer, explore_with_ai.core.annot.Drawn> by buffer, while it has annotations to show
 local M = {
   stack = {},
   annotations = {},
   next_annotation = 1,
   hidden = false,
+  drawn = {},
 }
 
 ---@class explore_with_ai.state.Frame

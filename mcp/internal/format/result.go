@@ -158,8 +158,8 @@ func AnnotationList(_, result map[string]any) string {
 }
 
 // AnnotationUpdate confirms the ID from the request.
-func AnnotationUpdate(args, _ map[string]any) string {
-	return fmt.Sprintf("annotation %d updated", integer(args["id"]))
+func AnnotationUpdate(args, result map[string]any) string {
+	return fmt.Sprintf("annotation %d updated", integer(args["id"])) + visibilityNote(result)
 }
 
 // AnnotationRemove confirms the ID from the request.

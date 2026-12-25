@@ -41,29 +41,14 @@ local function enclosing(buf, line, col)
   return nil
 end
 
--- bufnr() matches names as patterns, so it can return another file.
+--- Neovim knows a file by its inode, so this also finds it under another name (a
+--- symlink or a hard link). Not bufnr(): it matches names as patterns.
 ---@param path string
 ---@return integer?
 function M.loaded_buffer(path)
-  local bufs = vim.tbl_filter(vim.api.nvim_buf_is_loaded, vim.api.nvim_list_bufs())
-  for _, buf in ipairs(bufs) do
-    if vim.api.nvim_buf_get_name(buf) == path then
-      return buf
-    end
+  if vim.fn.bufloaded(path) == 1 then
+    return vim.fn.bufadd(path) -- returns the existing buffer
   end
-  -- Neovim uses one buffer per file, whatever the name: a symlink or a hard link.
-  local function identity(name)
-    local stat = vim.uv.fs_stat(name)
-    return stat and stat.dev .. ":" .. stat.ino or vim.fn.resolve(name)
-  end
-  local wanted = identity(path)
-  for _, buf in ipairs(bufs) do
-    local name = vim.api.nvim_buf_get_name(buf)
-    if name ~= "" and identity(name) == wanted then
-      return buf
-    end
-  end
-  return nil
 end
 
 ---@param buf integer
