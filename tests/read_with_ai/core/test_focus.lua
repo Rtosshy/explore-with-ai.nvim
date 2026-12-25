@@ -734,11 +734,11 @@ end
 
 -- Two spare rows put the center one line above the range. With the notes
 -- after its first line, 'scrolljump' overshoots unless the range starts at the top.
-local function prepare_lower_topline(first)
+local function prepare_lower_topline(first, spare)
   fill_buffer(first + 50)
   child.o.scrolloff = 3
   child.o.scrolljump = 10
-  add_virt_lines(first, win_height() - 5, false)
+  add_virt_lines(first, win_height() - 3 - (spare or 2), false)
   child.api.nvim_win_set_cursor(0, { 1, 0 })
 end
 
@@ -758,11 +758,32 @@ T["_show()"]["moves below a centered fold without opening it"] = function()
   eq(child.fn.foldclosed(10049), 50)
 end
 
-local function search_counts(size, gap)
+local function show_after_fold(size)
+  child.cmd("enew! | set foldmethod=manual foldminlines=0 scrolloff=4 scrolljump=4")
+  local first = 51 + size
+  fill_buffer(first + 50)
+  child.cmd(("50,%dfold"):format(first - 2))
+  eq(child.fn.foldclosed(first - 2), 50)
+  add_virt_lines(first, win_height() - 7, false)
+  child.lua("local first = ...; focus._show(0, first, first + 2)", { first })
+  return view()[1]
+end
+
+T["_show()"]["prefers one step below the centered fold to two above"] = function()
+  eq(show_after_fold(10), 60)
+end
+
+T["_show()"]["keeps the same offset from the range for any fold size"] = function()
+  for _, size in ipairs({ 1, 10, 1000 }) do
+    eq(show_after_fold(size) - (51 + size), -1)
+  end
+end
+
+local function search_trace(size, gap, spare)
   child.cmd("enew!")
   local first = 50 + size + gap
-  prepare_lower_topline(first)
-  -- Exhaust both directions when the fold is above center.
+  prepare_lower_topline(first, spare)
+  -- Force the search to exhaust both directions.
   if gap > 0 then
     child.o.scrolloff = 999
   end
@@ -771,21 +792,38 @@ local function search_counts(size, gap)
     [[
     local first = ...
     local height, restore = vim.api.nvim_win_text_height, vim.fn.winrestview
-    local measurements, placements = 0, 0
+    local measurements, toplines = 0, {}
     vim.api.nvim_win_text_height = function(...)
       measurements = measurements + 1
       return height(...)
     end
-    vim.fn.winrestview = function(...)
-      placements = placements + 1
-      return restore(...)
+    vim.fn.winrestview = function(view)
+      toplines[#toplines + 1] = view.topline
+      return restore(view)
     end
     focus._show(0, first, first + 2)
     vim.api.nvim_win_text_height, vim.fn.winrestview = height, restore
-    return { measurements, placements }
+    return { measurements = measurements, toplines = toplines }
   ]],
     { first }
   )
+end
+
+local function search_counts(size, gap)
+  local trace = search_trace(size, gap)
+  eq(vim.tbl_contains(trace.toplines, 50), true)
+  return { trace.measurements, #trace.toplines }
+end
+
+T["_show()"]["alternates above and below a centered fold"] = function()
+  local tried = {}
+  for _, top in ipairs(search_trace(10, 2, 6).toplines) do
+    -- Each cursor position retries the same topline.
+    if top ~= tried[#tried] then
+      tried[#tried + 1] = top
+    end
+  end
+  eq(tried, { 50, 49, 60, 48, 61, 47, 62, 50 })
 end
 
 T["_show()"]["skips the centered fold when searching down"] = function()

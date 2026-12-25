@@ -453,25 +453,25 @@ function M._show(win, first, last, word)
         return math.max(lnum, vim.fn.foldclosedend(lnum)) + 1
       end
 
-      -- Compare distances before snapping to the fold start to preserve
-      -- the original search order (nearest buffer line first, upwards on ties).
+      -- Try one candidate per side, above first. A closed fold takes one step.
       local above, below = centered - 1, next_topline(centered)
       while above >= 1 or below <= first do
-        local top
-        if above >= 1 and (below > first or centered - above <= below - centered) then
+        if above >= 1 then
           local rows, fold_start = rows_above(above)
+          above = fold_start or above
           if rows + range_height > win_height then
             above = 0
+          elseif try_topline(above) then
+            return
           else
-            top = fold_start or above
-            above = top - 1
+            above = above - 1
           end
-        else
-          top = below
-          below = next_topline(below)
         end
-        if top and try_topline(top) then
-          return
+        if below <= first then
+          if try_topline(below) then
+            return
+          end
+          below = next_topline(below)
         end
       end
     end
