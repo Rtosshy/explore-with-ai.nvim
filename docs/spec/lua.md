@@ -11,6 +11,7 @@ lua/explore_with_ai/
 ├── init.lua          # setup()：ハイライト定義・autocmd・registry の開始・ユーザーコマンド
 ├── rpc.lua           # L3: dispatch(method, params)・hello・エラーの形をそろえる
 ├── api.lua           # L2: 公開 API（MCP ツールと 1 対 1）
+├── errors.lua        # raise(code, message, data)：意図したエラーを投げる
 ├── state.lua         # 状態（AI が操作するウィンドウ・ジャンプ履歴・フォーカス・解説）
 └── core/             # L1
     ├── nav.lua       # LSP 定義・参照、ファイルを開く、treesitter で関数の範囲
@@ -26,16 +27,61 @@ lua/explore_with_ai/
 - **バッファを変更しない**：使うのは extmark・ウィンドウローカルなオプション・カーソル移動だけ。`nvim_buf_set_lines` などは使わない。
 - **ユーザーの設定を壊さない**：ウィンドウオプションやfoldの設定は変更しない（折りたたみは保留中）。
 - **名前空間を役割ごとに分ける**：`explore_with_ai_focus` / `explore_with_ai_annot`。消すときは名前空間ごと消す。
-- **対象ウィンドウ**：AI が操作するウィンドウを `state.win` に固定する。最初は current window を使う。ユーザーが別のウィンドウへ移っても、AI はそのウィンドウを操作し続ける（`nvim_win_call` を使う）。
+- **対象ウィンドウ**：AI が操作するウィンドウを `state.win` に固定する。選び方は「対象のウィンドウの選び方」を参照。ユーザーが別のウィンドウへ移っても、AI はそのウィンドウを操作し続ける（`nvim_win_call` を使う）。
 - 描画後は `vim.cmd.redraw()` を実行する。ターミナルにフォーカスがなくても画面が更新されるようにするため。
 
 ## API ごとの処理
 
-### `open(file, line?, col?)`
-1. `nvim_win_call(state.win, function() vim.cmd.edit(file) end)` で開く。
-2. `nvim_win_set_cursor(state.win, {line, col})` で位置を合わせる。
-3. `focus({ { start = line } })` を呼ぶ。
-4. 戻り値：`{ file, line, col, symbol = 関数名 }`（関数名は treesitter で囲んでいるノードから取る）
+### 引数の確認とエラー
+
+- `api` の関数は、引数を **1 つの表** で受け取る（`rpc.dispatch` の `params` をそのまま渡せる）。msgpack の nil（`vim.NIL`）は、省略されたものとして扱う。
+- 意図したエラーは、必ず `error({ code, message, data })` の形で投げる。投げるのは `errors.raise(code, message, data)` だけにして、書き忘れを防ぐ。
+- 引数の確認に `vim.validate` は使わない。文字列でエラーを投げるので、`rpc.dispatch` がプラグインのバグ（`INTERNAL`）と見分けられないため。専用の小さな確認関数を使い、`INVALID_ARGS` を投げる。
+- `INVALID_ARGS` のメッセージには、どの引数が問題かを入れ子の位置まで書く（例：`ranges[2].start: expected a line between 1 and 120, got 500`）。`data.arg` にも同じ位置（`ranges[2].start`）を入れる。
+- 確認は、画面や `state` を変える前にすべて済ませる。
+
+### 対象のウィンドウの選び方
+
+`state.win` がまだないか、閉じられていたら、次の順で選び直して `state.win` に入れる。
+
+1. current window
+2. 直前にいたウィンドウ（`winnr("#")`）
+3. 今のタブにあるウィンドウを順に
+
+選ぶのは、ふつうのファイルを表示できるウィンドウ（フローティングでない・`buftype` が空・`winfixbuf` でない）だけ。nvim の `:terminal` の中で AI クライアントを使っていると、最初の current window はその端末になる。端末やファイラの画面を、開いたファイルで置き換えないようにするため。条件に合うものがなければ、フローティングでない最初のウィンドウを使う。
+
+### パス
+
+- 受け取るとき：絶対パスか、nvim 全体の cwd（`getcwd(-1, -1)`）を基準にした相対パス。`~` も展開する。
+- 返すとき：cwd の下なら相対パス、そうでなければ絶対パス。名前のないバッファは空文字列。返したパスは、そのまま引数に使える。
+
+### `get_location()`
+
+戻り値：`{ file, line, col, word?, symbol?, focus?, annotations, depth, view? }`
+
+- `state.win` のカーソルの位置。`line` は 1 始まり、`col` は 1 始まりのバイト位置。`word` はカーソル下の単語。
+- `symbol`：位置を囲む関数の名前。treesitter で親のノードをたどり、関数のノードの `name` から取る。パーサーがない・関数の外・名前がないときは入れない。
+- `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。
+- `annotations` / `depth` は、作るフェーズまでは `0`。
+
+### `read_range(file?, start, end)`
+
+戻り値：`{ file, start, end, lines, total, next? }`
+
+- `file` を省略すると `state.win` のバッファ。読み込み済みのバッファがあれば、その内容（保存していない変更も含む）を返す。なければファイルから直接読み、バッファは作らない。
+- `start` が最後の行（`total`）より後ろなら `INVALID_ARGS`。`end` が後ろなら最後の行までに縮める。
+- 一度に返すのは **500 行** まで。それより長ければ先頭の 500 行だけを返し、続きの最初の行番号を `next` に入れる。エラーにすると AI が範囲を決め直してもう一度呼ぶことになるため。
+
+### `open(file, line?)`
+
+1. ファイルがなければ `FILE_NOT_FOUND`（ディレクトリも同じ）。画面に出さずにバッファへ読み込み、`line` がバッファの中かを確かめる。ここまでは画面を変えない。
+   - `:edit` は使わない。同じファイルを開いているときに読み直しが起き、未保存の変更があると失敗するため。
+   - 異常終了した nvim のスワップファイルが残っていると、読み込みのときに確認の画面が出て RPC が止まる。その間だけ `SwapExists` で「読み取り専用で開く」を選ぶ。
+2. 今の位置をジャンプリストに残し（ユーザーが `<C-o>` で戻れるように）、`state.win` にバッファを表示する。すでに表示していればそのまま使う。
+3. `line` があれば、カーソルをその行の最初の空白でない文字に置き、`focus` と同じ処理でその行をハイライトする。なければ、カーソルは nvim が覚えている位置のままにし、前のフォーカスを消す。
+4. 戻り値：`{ file, line, col, symbol? }`（`get_location` と同じ意味）
+
+- `col` の引数は作らない。同じ行の中での位置合わせは `symbol` で行う（Phase 3）。
 
 ### `step_in(symbol?, line?)`
 1. `symbol` を渡された場合は、`line`（なければ現在のフォーカス範囲）の中から `symbol` を探し、カーソルをそこへ移す。
@@ -90,11 +136,17 @@ lua/explore_with_ai/
    - **高さは仮想行（解説）と折り返しも含めて計算する**。`nvim_win_text_height(win, {start_row, end_row})` を使えば、仮想行を含んだ画面上の行数が取れる。
 7. `priority`：`ExploreWithAiFocusLine` は treesitter のハイライト（100）より高い 200、`ExploreWithAiFocusWord` はそれより高い 210。
 8. `vim.cmd.redraw()` する。
-9. 戻り値（`core/focus.apply(win, ranges)`）
+9. `core/focus.apply(win, ranges)` の戻り値
    - 成功：描いた範囲と、強調した単語の位置。`{ ranges = { { start, end, words = { { line, col, end_col } } } } }`。範囲は渡された順のまま（まとめる前のもの）で、`start` / `end` は名前付きのフィールド、`words` の要素は順番で持つ（`line` は 1 始まり、`col` は 0 始まりのバイト位置、`end_col` はその次の位置）。`symbol` のない範囲の `words` は空。`state.current` と、あとで印（#76）にするときに使う。
    - 失敗：`nil, { index, symbol, found }`。`index` は単語が見つからなかった最初の範囲が何番目か（1 始まり）、`found` はその範囲で見つかった数。前のハイライト・表示位置・カーソル・fold はそのまま残る。
 
+`api.focus` の戻り値は、上の成功の表に `file` を足したもの。`SYMBOL_NOT_FOUND` の `data` は、上の失敗の表。
+
 **同じバッファを開いている別のウィンドウ**：extmark はバッファに付くので、そちらにもハイライトが出る。ウィンドウを限定する `nvim__ns_set` は実験的な API なので、いまは使わない。
+
+### `clear_focus()`
+
+フォーカスのハイライトを消し、`state.current` を空にする。スクロールとカーソルは動かさない。戻り値は空の表。
 
 ### 【保留】範囲の外を暗くする（dim）
 
