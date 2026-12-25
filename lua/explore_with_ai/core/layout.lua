@@ -79,7 +79,7 @@ function M._wrap_line(line, width)
     return { "" }
   end
   -- Keep the indent only when it leaves room for text.
-  if first - 1 < width then
+  if first - 1 + chars[first].width <= width then
     first = 1
   end
   local rows = {}

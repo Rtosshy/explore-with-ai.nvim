@@ -23,6 +23,7 @@ for _, case in ipairs({
   { "keeps the indent of the first row", "  - one two", 7, { "  - one", "two" } },
   { "does not leave a row with only the indent", "  abcdef", 5, { "  abc", "def" } },
   { "drops an indent as wide as the row", "    ab", 4, { "ab" } },
+  { "drops an indent that leaves no room for a wide character", "  日本", 3, { "日", "本" } },
   { "returns one empty row for empty text", "", 5, { "" } },
   { "keeps blank lines", "a\n\nb\n", 5, { "a", "", "b", "" } },
   { "empties a line of blanks", "a\n          \nb", 5, { "a", "", "b" } },
@@ -62,6 +63,16 @@ T["never exceeds the width and never loses text"] = function()
       local rows = layout.wrap(text, width)
       if bare(table.concat(rows)) ~= bare(text) then
         return { "lost text", text, width, rows }
+      end
+      local empty = 0
+      for _, line in ipairs(vim.split(text, "\n")) do
+        empty = empty + (bare(line) == "" and 1 or 0)
+      end
+      for _, row in ipairs(rows) do
+        empty = empty - (row == "" and 1 or 0)
+      end
+      if empty ~= 0 then
+        return { "extra empty row", text, width, rows }
       end
       for _, row in ipairs(rows) do
         if vim.fn.strdisplaywidth(row) > width and #layout._chars(row) > 1 then
