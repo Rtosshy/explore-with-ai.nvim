@@ -649,6 +649,35 @@ for name, case in pairs({
   end
 end
 
+T["several undos or redos at once restore the focus"] = function()
+  child.lua([[
+    function block() vim.o.undolevels=vim.o.undolevels end
+    a.nvim_buf_set_lines(0,0,-1,true,{"1","2","3","4"})
+    block()
+    vim.cmd("normal! Gox")
+    block()
+    api.focus({ranges={{start=3}}})
+    vim.cmd("normal! ggOa")
+    block()
+    vim.cmd("normal! ggOb")
+    block()
+  ]])
+  local line = "api.get_location({}).focus.ranges[1].start"
+  eq(child.lua_get(line), 5)
+  for _ = 1, 2 do
+    child.type_keys("2u")
+    eq(child.lua_get(line), 3)
+    child.type_keys("2<C-r>")
+    eq(child.lua_get(line), 5)
+  end
+  -- Past the state in which the focus was set.
+  child.type_keys("3u")
+  child.type_keys("3<C-r>")
+  eq(child.lua_get(line), 5)
+  child.type_keys("2u")
+  eq(child.lua_get(line), 3)
+end
+
 T["a reload while the focus is elsewhere does not track the buffer twice"] = function()
   child.lua([[
     vim.o.autoread=true

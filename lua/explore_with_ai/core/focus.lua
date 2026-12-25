@@ -519,6 +519,7 @@ local function settle(current)
     current.saved[now] = vim.deepcopy(current.ranges)
   end
   current.undo_state = now
+  current.last_state = math.max(current.last_state, now)
 end
 
 local function clamp(r, total)
@@ -615,9 +616,14 @@ local function attach(buf)
     end
     local now = undo_state(buf)
     if now ~= current.undo_state then
-      -- A new edit. Several can arrive before settle() runs.
-      current.saved[current.undo_state] = vim.deepcopy(current.ranges)
+      -- Several changes can arrive before settle() runs.
+      if now > current.last_state then
+        current.saved[current.undo_state] = vim.deepcopy(current.ranges) -- a new edit
+      elseif current.saved[now] then
+        current.ranges = vim.deepcopy(current.saved[now]) -- between two undos
+      end
       current.undo_state = now
+      current.last_state = math.max(current.last_state, now)
     end
     update(current, first, old, new)
     redraw_soon()
@@ -663,6 +669,7 @@ function M.draw(buf, applied)
   M.define_highlights()
   local current = { buf = buf, ranges = vim.deepcopy(applied), lines = {}, saved = {} }
   current.undo_state = undo_state(buf)
+  current.last_state = vim.api.nvim_buf_call(buf, vim.fn.undotree).seq_last
   current.saved[current.undo_state] = vim.deepcopy(applied)
   state.current = current
   attach(buf)
