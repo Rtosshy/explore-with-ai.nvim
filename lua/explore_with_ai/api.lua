@@ -184,30 +184,12 @@ local function read_file(path)
   return lines
 end
 
--- bufnr() matches names as patterns, so it can return another file.
+-- Neovim knows a file by its inode, so this also finds it under another name (a
+-- symlink or a hard link). Not bufnr(): it matches names as patterns.
 local function loaded_buffer(path)
-  local bufs = vim.tbl_filter(nvim.nvim_buf_is_loaded, nvim.nvim_list_bufs())
-  for _, buf in ipairs(bufs) do
-    if nvim.nvim_buf_get_name(buf) == path then
-      return buf
-    end
+  if vim.fn.bufloaded(path) == 1 then
+    return vim.fn.bufadd(path) -- returns the existing buffer
   end
-  -- Neovim uses one buffer per file, whatever the name: a symlink or a hard link.
-  local stat = vim.uv.fs_stat(path)
-  local function same_file(name)
-    local other = vim.uv.fs_stat(name)
-    if stat and other then
-      return stat.dev == other.dev and stat.ino == other.ino
-    end
-    return not stat and not other and vim.fn.resolve(name) == vim.fn.resolve(path)
-  end
-  for _, buf in ipairs(bufs) do
-    local name = nvim.nvim_buf_get_name(buf)
-    if name ~= "" and same_file(name) then
-      return buf
-    end
-  end
-  return nil
 end
 
 local function read_source(win, file)
