@@ -11,6 +11,13 @@ M.ns = vim.api.nvim_create_namespace("read_with_ai_focus")
 local PRIORITY_LINE = 200
 local PRIORITY_WORD = 210
 
+-- How far the line background moves from Normal's towards white or black: the
+-- first ratio, or the second when the first lands on CursorLine's colour. They
+-- are far enough apart that one colour cannot be close to both.
+local LINE_BLENDS = { 0.10, 0.18 }
+-- Two colours look the same when no channel differs by more than this.
+local SAME_COLOUR = 4
+
 --- Whether the byte at `i` of `s` belongs to an identifier: [%w_], or any byte
 --- of a multibyte character. 'iskeyword' is not used, as it differs per buffer.
 ---@package
@@ -141,6 +148,88 @@ function M._draw_words(buf, words)
       hl_group = "ReadWithAiFocusWord",
       priority = PRIORITY_WORD,
     })
+  end
+end
+
+---@param colour integer 0xRRGGBB
+---@return integer[] channels { r, g, b }
+local function channels(colour)
+  return { math.floor(colour / 0x10000), math.floor(colour / 0x100) % 0x100, colour % 0x100 }
+end
+
+---@param a integer[]
+---@param b integer[]
+---@return boolean
+local function looks_same(a, b)
+  for i = 1, 3 do
+    if math.abs(a[i] - b[i]) > SAME_COLOUR then
+      return false
+    end
+  end
+  return true
+end
+
+--- The background for focused lines: a little lighter than a dark `normal`, a
+--- little darker than a light one, and never the same as `cursorline`.
+---@package
+---@param normal integer Normal's background, 0xRRGGBB
+---@param cursorline? integer CursorLine's background, if it has one
+---@return integer colour 0xRRGGBB
+function M._line_bg(normal, cursorline)
+  local from = channels(normal)
+  local luminance = 0.299 * from[1] + 0.587 * from[2] + 0.114 * from[3]
+  local target = luminance < 128 and 255 or 0
+  local blended
+  for _, ratio in ipairs(LINE_BLENDS) do
+    blended = vim.tbl_map(function(c)
+      return math.floor(c + (target - c) * ratio + 0.5)
+    end, from)
+    if cursorline == nil or not looks_same(blended, channels(cursorline)) then
+      break
+    end
+  end
+  return blended[1] * 0x10000 + blended[2] * 0x100 + blended[3]
+end
+
+--- Defines the highlight groups, leaving alone those the user has defined.
+--- Safe to call any number of times.
+---
+--- The definitions do not look at 'termguicolors': Neovim may turn it on only
+--- after setup() has run, and a default definition does not replace an earlier
+--- one. So each group carries both its GUI and its terminal colours.
+function M.define_highlights()
+  local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
+  local line = { link = "CursorLine" }
+  if normal.bg ~= nil then
+    local cursorline = vim.api.nvim_get_hl(0, { name = "CursorLine", link = false })
+    line = {
+      bg = M._line_bg(normal.bg, cursorline.bg),
+      -- There is no way to compute a shade in the terminal's palette.
+      ctermfg = cursorline.ctermfg,
+      ctermbg = cursorline.ctermbg,
+      cterm = cursorline.cterm,
+    }
+  end
+  line.default = true
+  vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", line)
+  vim.api.nvim_set_hl(0, "ReadWithAiFocusWord", {
+    default = true,
+    fg = "#000000",
+    bg = "#ff9e3b",
+    bold = true,
+    ctermfg = 16,
+    ctermbg = 215,
+    cterm = { bold = true },
+  })
+end
+
+--- Removes the focus highlights from every loaded buffer. Going through all of
+--- them means nobody has to remember where the last focus was drawn.
+function M.clear()
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) then
+      vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
+    end
   end
 end
 

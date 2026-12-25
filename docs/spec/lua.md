@@ -165,12 +165,14 @@ view = {
 
 | グループ | 用途 | 初期値の案 |
 |---|---|---|
-| `ReadWithAiFocusLine` | フォーカス範囲の行の背景 | `Normal` の `bg` を少しだけ明るく（ライトテーマなら暗く）した色を計算する。`CursorLine` と同じ色にならないようにずらす。termguicolors が切れている、または `Normal` に `bg` がない（透過の端末など）ときは `CursorLine` にリンク |
+| `ReadWithAiFocusLine` | フォーカス範囲の行の背景 | `Normal` の `bg` を少しだけ明るく（ライトテーマなら暗く）した色を計算する。`CursorLine` と同じ色にならないようにずらす。cterm の色は `CursorLine` のものを写す。`Normal` に `bg` がない（透過の端末など）ときは `CursorLine` にリンク |
 | `ReadWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字（cterm の色も付ける） |
 | `ReadWithAiAnnotation` | 解説 | 緑系のイタリック |
 | `ReadWithAiAnnotationSign` | 解説の先頭の目印 | `DiagnosticInfo` にリンク |
 
 カラースキームを切り替えても消えないように、`ColorScheme` の autocmd で定義し直す（`ReadWithAiFocusLine` の色もここで計算し直す）。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
+
+`termguicolors` の値は見ず、GUI の色と cterm の色を 1 つの定義に両方入れる。nvim は端末の応答を待って、`setup()` より後に `termguicolors` をオンにすることがある。`default = true` の定義は前の定義を置き換えないので、オフのときに作った定義が残ってしまうため。
 
 ## 状態（`state.lua`）
 

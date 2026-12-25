@@ -37,4 +37,21 @@ T["setup()"]["starts the registry"] = function()
   eq(child.lua_get([[vim.uv.fs_stat(require("read_with_ai.core.registry").path()) ~= nil]]), true)
 end
 
+T["setup()"]["defines the highlight groups"] = function()
+  child.lua("M.setup()")
+  eq(child.fn.hlexists("ReadWithAiFocusLine"), 1)
+  eq(child.fn.hlexists("ReadWithAiFocusWord"), 1)
+end
+
+T["setup()"]["recomputes the highlight groups after :colorscheme"] = function()
+  local line_bg = [[vim.api.nvim_get_hl(0, { name = "ReadWithAiFocusLine" }).bg]]
+  local word_bg = [[vim.api.nvim_get_hl(0, { name = "ReadWithAiFocusWord" }).bg]]
+  child.lua("M.setup()")
+  local line_before, word_before = child.lua_get(line_bg), child.lua_get(word_bg)
+  child.cmd("colorscheme morning")
+  eq(type(child.lua_get(line_bg)), "number")
+  eq(child.lua_get(line_bg) ~= line_before, true)
+  eq(child.lua_get(word_bg), word_before)
+end
+
 return T

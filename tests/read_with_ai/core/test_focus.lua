@@ -246,4 +246,102 @@ T["_draw_words()"]["shows the symbol above the line background on screen"] = fun
   eq(row[7], row[1])
 end
 
+T["_line_bg()"] = MiniTest.new_set()
+
+T["_line_bg()"]["is lighter than a dark background"] = function()
+  eq(child.lua_get("focus._line_bg(0x000000)"), 0x1a1a1a)
+end
+
+T["_line_bg()"]["is darker than a light background"] = function()
+  eq(child.lua_get("focus._line_bg(0xffffff)"), 0xe6e6e6)
+end
+
+T["_line_bg()"]["moves further when it would look like CursorLine"] = function()
+  -- Exactly the first candidate, and one a few steps away from it.
+  eq(child.lua_get("focus._line_bg(0x000000, 0x1a1a1a)"), 0x2e2e2e)
+  eq(child.lua_get("focus._line_bg(0x000000, 0x1c1a18)"), 0x2e2e2e)
+end
+
+T["_line_bg()"]["ignores a CursorLine that differs in one channel"] = function()
+  eq(child.lua_get("focus._line_bg(0x000000, 0x1a1a40)"), 0x1a1a1a)
+end
+
+T["define_highlights()"] = MiniTest.new_set()
+
+local function get_hl(name)
+  return child.lua_get("vim.api.nvim_get_hl(0, { name = ... })", { name })
+end
+
+T["define_highlights()"]["computes the line background and copies CursorLine's cterm colours"] = function()
+  child.lua([[
+    vim.api.nvim_set_hl(0, "Normal", { bg = "#000000" })
+    vim.api.nvim_set_hl(0, "CursorLine", { bg = "#1a1a1a", ctermbg = 236 })
+    focus.define_highlights()
+  ]])
+  local hl = get_hl("ReadWithAiFocusLine")
+  eq({ hl.bg, hl.ctermbg, hl.link }, { 0x2e2e2e, 236, nil })
+end
+
+T["define_highlights()"]["links to CursorLine when Normal has no background"] = function()
+  child.lua([[
+    vim.api.nvim_set_hl(0, "Normal", { fg = "#ffffff" })
+    focus.define_highlights()
+  ]])
+  eq(get_hl("ReadWithAiFocusLine").link, "CursorLine")
+end
+
+T["define_highlights()"]["gives the symbol GUI and cterm colours"] = function()
+  child.lua("focus.define_highlights()")
+  local hl = get_hl("ReadWithAiFocusWord")
+  eq({ hl.fg, hl.bg, hl.bold }, { 0x000000, 0xff9e3b, true })
+  eq({ hl.ctermfg, hl.ctermbg, hl.cterm }, { 16, 215, { bold = true } })
+end
+
+T["define_highlights()"]["keeps the user's own colours"] = function()
+  child.lua([[
+    vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", { bg = "#112233" })
+    vim.api.nvim_set_hl(0, "ReadWithAiFocusWord", { link = "Search" })
+    focus.define_highlights()
+  ]])
+  eq(get_hl("ReadWithAiFocusLine").bg, 0x112233)
+  eq(get_hl("ReadWithAiFocusWord").link, "Search")
+end
+
+T["clear()"] = MiniTest.new_set()
+
+T["clear()"]["removes the highlights from every loaded buffer"] = function()
+  local counts = child.lua([[
+    local bufs = { vim.api.nvim_get_current_buf(), vim.api.nvim_create_buf(true, false) }
+    for _, buf in ipairs(bufs) do
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "err" })
+      focus._draw_lines(buf, { { 1, 1 } })
+      focus._draw_words(buf, { { 1, 0, 3 } })
+    end
+    focus.clear()
+    return vim.tbl_map(function(buf)
+      return #vim.api.nvim_buf_get_extmarks(buf, focus.ns, 0, -1, {})
+    end, bufs)
+  ]])
+  eq(counts, { 0, 0 })
+end
+
+T["clear()"]["leaves other namespaces alone"] = function()
+  local count = child.lua([[
+    local other = vim.api.nvim_create_namespace("other")
+    vim.api.nvim_buf_set_extmark(0, other, 0, 0, {})
+    focus.clear()
+    return #vim.api.nvim_buf_get_extmarks(0, other, 0, -1, {})
+  ]])
+  eq(count, 1)
+end
+
+T["clear()"]["does not load unloaded buffers"] = function()
+  local loaded = child.lua([[
+    local buf = vim.fn.bufadd("never-loaded.txt")
+    focus.clear()
+    return vim.api.nvim_buf_is_loaded(buf)
+  ]])
+  eq(loaded, false)
+end
+
 return T
