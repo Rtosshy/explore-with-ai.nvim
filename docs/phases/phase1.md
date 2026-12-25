@@ -67,7 +67,7 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 
 ## 完了条件
 
-- [ ] `claude mcp add explore-with-ai -- explore-with-ai-mcp` で登録した Claude Code から、起動中の nvim でファイルを開き、範囲にフォーカスを当てられる
+- [x] `claude mcp add explore-with-ai -- explore-with-ai-mcp` で登録した Claude Code から、起動中の nvim でファイルを開き、範囲にフォーカスを当てられる（Phase 6 で、プラグインとして登録して確認した）
 - [x] nvim をあとから起動しても、次のツール呼び出しで繋がる。nvim を再起動しても繋ぎ直せる
 - [x] 死んだ pid のエントリ（ソケットだけ残っているもの）を選ばない
 - [x] Lua とプロトコルのバージョンが合わないとき、`PROTOCOL_MISMATCH` とヒントを返す
