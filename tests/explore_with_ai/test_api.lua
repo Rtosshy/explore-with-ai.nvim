@@ -1,0 +1,572 @@
+local child = MiniTest.new_child_neovim()
+local eq = MiniTest.expect.equality
+
+local T = MiniTest.new_set({
+  hooks = {
+    pre_case = function()
+      child.restart({ "-u", "tests/minimal_init.lua" })
+      child.lua([[
+        api = require("explore_with_ai.api")
+        state = require("explore_with_ai.state")
+        rpc = require("explore_with_ai.rpc")
+        a = vim.api
+        original = a.nvim_get_current_win()
+        dir = vim.fn.tempname()
+        vim.fn.mkdir(dir)
+        dir = vim.fn.resolve(dir)
+        path = dir .. "/sample file.lua"
+        vim.fn.writefile({"function sample()", "  return 1", "end"}, path)
+        function snapshot()
+          local ns = require("explore_with_ai.core.focus").ns
+          return {
+            buf = a.nvim_get_current_buf(),
+            win = a.nvim_get_current_win(),
+            view = vim.fn.winsaveview(),
+            marks = a.nvim_buf_get_extmarks(0, ns, 0, -1, {details = true}),
+            state = vim.deepcopy(state),
+            jumps = vim.fn.getjumplist(),
+          }
+        end
+      ]])
+    end,
+    post_once = child.stop,
+  },
+})
+
+T["get_location reports an empty unnamed buffer"] = function()
+  eq(
+    child.lua_get("api.get_location({})"),
+    { file = "", line = 1, col = 1, annotations = 0, depth = 0 }
+  )
+end
+
+T["get_location reports a one-based byte column and word"] = function()
+  child.lua([[
+    a.nvim_set_current_line("字 token")
+    a.nvim_win_set_cursor(0, {1, 4})
+  ]])
+  local result = child.lua_get("api.get_location({})")
+  eq(result.col, 5)
+  eq(result.word, "token")
+end
+
+T["the first call skips a floating window without leaving it"] = function()
+  child.lua([[
+    float = a.nvim_open_win(a.nvim_create_buf(false, true), true,
+      {relative="editor", width=10, height=2, row=1, col=1})
+    api.get_location({})
+  ]])
+  eq(child.lua_get("state.win == original and a.nvim_get_current_win() == float"), true)
+end
+
+T["a special buffer in the current window is still the target"] = function()
+  child.lua([[vim.cmd("new"); vim.bo.buftype = "nofile"; api.get_location({})]])
+  eq(child.lua_get("state.win == a.nvim_get_current_win()"), true)
+end
+
+T["open keeps targeting the pinned window"] = function()
+  child.lua([[
+    api.get_location({})
+    vim.cmd("new")
+    other = a.nvim_get_current_win()
+    api.open({file=path, line=2})
+  ]])
+  eq(child.lua_get("a.nvim_get_current_win() == other and a.nvim_buf_get_name(0) == ''"), true)
+  eq(child.lua_get("api.get_location({}).word"), "return")
+  eq(child.lua_get("api.read_range({start=2,['end']=2}).lines"), { "  return 1" })
+end
+
+T["a closed target is replaced"] = function()
+  child.lua([[
+    api.get_location({})
+    vim.cmd("new")
+    a.nvim_win_close(original, true)
+    api.get_location({})
+  ]])
+  eq(child.lua_get("state.win == a.nvim_get_current_win()"), true)
+end
+
+T["a failed first call does not select a window"] = function()
+  child.lua([[rpc.dispatch("focus", {ranges={{start=1, symbol="missing"}}})]])
+  eq(child.lua_get("state.win == nil"), true)
+end
+
+T["read_range reads an unloaded file without creating a buffer"] = function()
+  child.lua([[before = a.nvim_list_bufs()]])
+  local result = child.lua_get([[api.read_range({file=path,start=2,["end"]=100})]])
+  eq(result, {
+    file = child.lua_get("path"),
+    start = 2,
+    ["end"] = 3,
+    total = 3,
+    lines = { "  return 1", "end" },
+  })
+  eq(child.lua_get("vim.deep_equal(before, a.nvim_list_bufs())"), true)
+end
+
+T["read_range prefers hidden unsaved text"] = function()
+  child.lua([[
+    api.open({file=path})
+    a.nvim_set_current_line("unsaved")
+    vim.cmd("hide enew")
+  ]])
+  eq(child.lua_get([[api.read_range({file=path,start=1,["end"]=1}).lines]]), { "unsaved" })
+end
+
+T["read_range treats a nil file as the target buffer"] = function()
+  child.lua([[a.nvim_set_current_line("here")]])
+  eq(child.lua_get([[api.read_range({file=vim.NIL,start=1.0,["end"]=1.0}).lines]]), { "here" })
+end
+
+for _, count in ipairs({ 500, 501 }) do
+  T["read_range limits a request for " .. count .. " lines"] = function()
+    child.lua([[vim.fn.writefile(vim.tbl_map(tostring, vim.fn.range(1, 502)), path)]])
+    local result =
+      child.lua_get(('api.read_range({file=path,start=2,["end"]=%d})'):format(count + 1))
+    eq(#result.lines, 500)
+    eq(result.lines[500], "501")
+    eq(result["end"], 501)
+    eq(result.next, count == 501 and 502 or nil)
+    eq(result.total, 502)
+  end
+end
+
+T["relative paths round-trip against the global cwd despite lcd"] = function()
+  child.lua([[
+    vim.cmd("cd " .. vim.fn.fnameescape(dir))
+    vim.fn.mkdir(dir .. "/nested")
+    vim.cmd("lcd nested")
+    result = api.open({file="sample file.lua"})
+  ]])
+  eq(child.lua_get("result.file"), "sample file.lua")
+  eq(child.lua_get([[api.read_range({file=result.file,start=3,["end"]=3}).lines]]), { "end" })
+  eq(child.lua_get("api.get_location({}).file"), "sample file.lua")
+end
+
+T["a sibling of the cwd keeps its absolute path"] = function()
+  child.lua(
+    [[vim.fn.mkdir(dir .. "/sample"); vim.cmd("cd " .. vim.fn.fnameescape(dir .. "/sample"))]]
+  )
+  eq(child.lua_get("api.open({file=path}).file"), child.lua_get("path"))
+end
+
+T["open expands a home-relative path"] = function()
+  child.lua([[vim.env.HOME = dir]])
+  eq(child.lua_get([[api.open({file="~/sample file.lua"}).file]]), child.lua_get("path"))
+end
+
+for _, method in ipairs({ "open", "read_range" }) do
+  for _, file in ipairs({ "dir", "path .. '.missing'" }) do
+    T[method .. " rejects " .. file] = function()
+      eq(
+        child.lua_get(
+          ('rpc.dispatch("%s",{file=%s,start=1,["end"]=1}).error.code'):format(method, file)
+        ),
+        "FILE_NOT_FOUND"
+      )
+    end
+  end
+end
+
+T["open places the cursor at the first nonblank and focuses the line"] = function()
+  child.lua([[vim.cmd("filetype on")]])
+  eq(
+    child.lua_get("api.open({file=path,line=2.0})"),
+    { file = child.lua_get("path"), line = 2, col = 3, symbol = "sample" }
+  )
+  eq(
+    child.lua_get("api.get_location({}).focus"),
+    { file = child.lua_get("path"), ranges = { { start = 2, ["end"] = 2 } } }
+  )
+end
+
+T["open without a line clears the focus and keeps the cursor"] = function()
+  child.lua([[api.open({file=path,line=2}); api.open({file=path,line=vim.NIL})]])
+  eq(child.lua_get("a.nvim_win_get_cursor(0)"), { 2, 2 })
+  eq(child.lua_get("state.current == nil and #snapshot().marks == 0"), true)
+end
+
+for _, hidden in ipairs({ true, false }) do
+  T["open preserves unsaved changes with hidden=" .. tostring(hidden)] = function()
+    child.lua("vim.o.hidden = " .. tostring(hidden))
+    child.lua([[
+      old = a.nvim_get_current_buf()
+      a.nvim_set_current_line("unsaved")
+      seq = vim.fn.undotree().seq_last
+      api.open({file=path})
+    ]])
+    eq(child.lua_get("a.nvim_buf_get_lines(old,0,-1,true)"), { "unsaved" })
+    eq(child.lua_get("vim.bo[old].modified"), true)
+    eq(
+      child.lua_get("a.nvim_buf_call(old, function() return vim.fn.undotree().seq_last end) == seq"),
+      true
+    )
+    eq(child.lua_get("vim.o.hidden"), hidden)
+  end
+end
+
+T["open does not reload the file already shown"] = function()
+  child.lua([[
+    api.open({file=path})
+    a.nvim_buf_set_lines(0,-1,-1,false,{"unsaved"})
+    api.open({file=path,line=4})
+  ]])
+  eq(child.lua_get("a.nvim_get_current_line()"), "unsaved")
+  eq(child.lua_get("vim.bo.modified"), true)
+end
+
+T["open records the previous location in the jumplist"] = function()
+  child.lua([[
+    old = a.nvim_get_current_buf()
+    a.nvim_buf_set_lines(0,0,-1,false,{"one","two"})
+    a.nvim_win_set_cursor(0,{2,1})
+    vim.cmd("clearjumps")
+    api.open({file=path,line=1})
+  ]])
+  eq(
+    child.lua_get("vim.fn.getjumplist()[1]"),
+    { { bufnr = child.lua_get("old"), lnum = 2, col = 1, coladd = 0 } }
+  )
+end
+
+T["a file with a leftover swap opens read-only without asking"] = function()
+  -- Another process, as Neovim ignores a swap file of its own.
+  child.lua([[
+    swaps = dir .. "/swap"
+    vim.fn.mkdir(swaps)
+    local script = dir .. "/leave_swap.lua"
+    vim.fn.writefile({
+      "vim.o.directory, vim.o.updatecount, vim.o.swapfile = arg[1], 200, true",
+      "vim.cmd.edit(vim.fn.fnameescape(arg[2]))",
+      "vim.api.nvim_set_current_line('recoverable')",
+      "vim.cmd('silent preserve')",
+      "local swap = vim.fn.swapname('')",
+      "local data = vim.fn.readfile(swap, 'b')",
+      "vim.cmd('bwipeout!')",
+      "vim.fn.writefile(data, swap, 'b')",
+    }, script)
+    vim.system({vim.v.progpath, "--headless", "--clean", "-l", script, swaps, path}):wait()
+    left = #vim.fn.readdir(swaps)
+    vim.o.directory = swaps
+    vim.o.updatecount = 200
+    vim.o.swapfile = true
+    function handlers() return #a.nvim_get_autocmds({event="SwapExists"}) end
+    before = handlers()
+    result = rpc.dispatch("open", {file=path})
+  ]])
+  eq(child.lua_get("left"), 1)
+  eq(child.lua_get("result.ok"), true)
+  eq(child.lua_get("vim.bo.readonly"), true)
+  eq(child.lua_get("a.nvim_get_current_line()"), "function sample()")
+  eq(child.lua_get("handlers() == before"), true)
+end
+
+T["open lets the user's autocmds set up the window"] = function()
+  child.lua([[
+    a.nvim_create_autocmd("BufReadPost", {
+      callback = function() vim.cmd("setlocal nowrap | normal! 3G") end,
+    })
+    api.get_location({})
+    vim.cmd("new")
+    api.open({file=path})
+  ]])
+  eq(child.lua_get("vim.wo[original].wrap"), false)
+  eq(child.lua_get("a.nvim_win_get_cursor(original)[1]"), 3)
+end
+
+T["open finds a new file that is not saved yet"] = function()
+  child.lua([[
+    name = dir .. "/new.lua"
+    vim.cmd("edit " .. name)
+    a.nvim_set_current_line("draft")
+    vim.cmd("hide enew")
+  ]])
+  eq(child.lua_get("api.open({file=name,line=1}).file"), child.lua_get("name"))
+  eq(child.lua_get("a.nvim_get_current_line()"), "draft")
+end
+
+T["open lets an unmodified buffer follow its bufhidden"] = function()
+  child.lua([[
+    old = a.nvim_get_current_buf()
+    vim.bo.bufhidden = "wipe"
+    api.open({file=path})
+  ]])
+  eq(child.lua_get("a.nvim_buf_is_valid(old)"), false)
+end
+
+T["focus returns word positions but get_location only exposes ranges"] = function()
+  child.lua([[
+    a.nvim_set_current_line("x x")
+    result = api.focus({ranges={{start=1.0,["end"]=vim.NIL,symbol="x",occurrence=2.0}}})
+  ]])
+  eq(
+    child.lua_get("result"),
+    { file = "", ranges = { { start = 1, ["end"] = 1, words = { { 1, 2, 3 } } } } }
+  )
+  eq(child.lua_get("state.current.ranges"), child.lua_get("result.ranges"))
+  eq(
+    child.lua_get("api.get_location({}).focus"),
+    { file = "", ranges = { { start = 1, ["end"] = 1 } } }
+  )
+end
+
+T["focus treats nil symbol and occurrence as omitted"] = function()
+  eq(
+    child.lua_get(
+      [[#api.focus({ranges={{start=1,symbol=vim.NIL,occurrence=vim.NIL}}}).ranges[1].words]]
+    ),
+    0
+  )
+end
+
+T["a missing occurrence reports its range and match count"] = function()
+  child.lua([[a.nvim_set_current_line("x x")]])
+  local err = child.lua_get(
+    [[rpc.dispatch("focus",{ranges={{start=1},{start=1,symbol="x",occurrence=3}}}).error]]
+  )
+  eq(err.code, "SYMBOL_NOT_FOUND")
+  eq(err.data, { index = 2, symbol = "x", found = 2 })
+end
+
+for _, case in ipairs({
+  { "open", "{file=path,line=4}", "INVALID_ARGS" },
+  { "open", "{file=path..'.missing'}", "FILE_NOT_FOUND" },
+  { "focus", "{{start=1},{start=4}}", "INVALID_ARGS" },
+  { "focus", "{{start=1},{start=2,symbol='missing'}}", "SYMBOL_NOT_FOUND" },
+}) do
+  T[case[1] .. " preserves view, marks and state on " .. case[3]] = function()
+    child.lua([[
+      a.nvim_buf_set_lines(0,0,-1,false,{"one","two"})
+      a.nvim_win_set_cursor(0,{2,1})
+      api.focus({ranges={{start=1,symbol="one"}}})
+      before = snapshot()
+    ]])
+    local params = case[1] == "focus" and "{ranges=" .. case[2] .. "}" or case[2]
+    eq(child.lua_get(('rpc.dispatch("%s",%s).error.code'):format(case[1], params)), case[3])
+    eq(child.lua_get("snapshot()"), child.lua_get("before"))
+  end
+end
+
+for _, command in ipairs({ "bunload", "bwipeout" }) do
+  T["get_location omits focus after " .. command] = function()
+    child.lua([[
+      api.open({file=path,line=2})
+      buf = a.nvim_get_current_buf()
+      vim.cmd("enew")
+    ]])
+    child.lua(('vim.cmd("%s " .. buf)'):format(command))
+    eq(child.lua_get("api.get_location({}).focus == nil"), true)
+  end
+end
+
+T["clear_focus clears marks without moving the cursor or scrolling"] = function()
+  child.lua([[api.open({file=path,line=2}); before = snapshot(); api.clear_focus({})]])
+  eq(child.lua_get("snapshot().view"), child.lua_get("before.view"))
+  eq(child.lua_get("state.current == nil and #snapshot().marks == 0"), true)
+end
+
+T["the public API leaves text, modified and undo history intact"] = function()
+  child.lua([[
+    vim.cmd("edit " .. vim.fn.fnameescape(path))
+    seq = vim.fn.undotree().seq_last
+    api.open({file=path,line=2})
+    api.get_location({})
+    api.read_range({start=1,["end"]=3})
+    api.focus({ranges={{start=1,symbol="sample"}}})
+    api.clear_focus({})
+  ]])
+  eq(
+    child.lua_get("a.nvim_buf_get_lines(0,0,-1,true)"),
+    { "function sample()", "  return 1", "end" }
+  )
+  eq(child.lua_get("vim.bo.modified"), false)
+  eq(child.lua_get("vim.fn.undotree().seq_last == seq"), true)
+end
+
+T["open preserves edits and restores a destructive bufhidden policy"] = function()
+  child.lua([[
+    old = a.nvim_get_current_buf()
+    vim.bo.bufhidden = "wipe"
+    a.nvim_set_current_line("unsaved")
+    api.open({file=path})
+  ]])
+  eq(child.lua_get("a.nvim_buf_get_lines(old,0,-1,true)"), { "unsaved" })
+  eq(child.lua_get("vim.bo[old].bufhidden"), "wipe")
+end
+
+T["open records a jump within the same buffer"] = function()
+  child.lua([[
+    api.open({file=path,line=2})
+    vim.cmd("clearjumps")
+    api.open({file=path,line=3})
+  ]])
+  eq(child.lua_get("vim.fn.getjumplist()[1][1].lnum"), 2)
+end
+
+T["open lists the buffer"] = function()
+  child.lua("api.open({file=path})")
+  eq(child.lua_get("vim.bo.buflisted"), true)
+end
+
+-- The new content has another size, so the change is noticed within one second.
+local change_on_disk = [[
+  api.open({file=path})
+  a.nvim_win_set_cursor(0, {3, 0})
+  function handlers() return #a.nvim_get_autocmds({event="FileChangedShell"}) end
+  before = snapshot()
+  vim.fn.writefile({"rewritten on disk"}, path)
+]]
+
+T["open keeps unsaved changes when the file changed on disk"] = function()
+  child.lua([[api.open({file=path}); a.nvim_set_current_line("unsaved")]])
+  child.lua(change_on_disk)
+  child.lua([[api.open({file=path,line=3})]])
+  eq(child.lua_get("a.nvim_buf_get_lines(0,0,-1,true)"), { "unsaved", "  return 1", "end" })
+  eq(child.lua_get("vim.bo.modified"), true)
+  eq(child.lua_get("handlers()"), 0)
+end
+
+T["open checks the line after autoread reloaded the file"] = function()
+  child.lua("vim.o.autoread = true")
+  child.lua(change_on_disk)
+  child.lua("vim.cmd('enew'); before = snapshot()")
+  eq(child.lua_get([[rpc.dispatch("open", {file=path,line=3}).error.code]]), "INVALID_ARGS")
+  eq(child.lua_get("snapshot()"), child.lua_get("before"))
+  eq(child.lua_get("api.open({file=path,line=1}).line"), 1)
+  eq(child.lua_get("a.nvim_get_current_line()"), "rewritten on disk")
+end
+
+for _, hidden in ipairs({ true, false }) do
+  T["open keeps the buffer without autoread, hidden=" .. tostring(hidden)] = function()
+    child.lua("vim.o.autoread = false")
+    child.lua(change_on_disk)
+    if hidden then
+      child.lua("vim.cmd('enew')")
+    end
+    eq(child.lua_get("api.open({file=path,line=3}).line"), 3)
+    eq(child.lua_get("a.nvim_buf_line_count(0)"), 3)
+    eq(child.lua_get("handlers()"), 0)
+  end
+end
+
+for _, event in ipairs({ "BufReadPost", "BufEnter" }) do
+  T["open succeeds when a user's " .. event .. " autocmd raises"] = function()
+    child.lua(([[
+      a.nvim_create_autocmd("%s", {callback = function() error("boom") end})
+      result = rpc.dispatch("open", {file=path,line=2})
+    ]]):format(event))
+    eq(child.lua_get("result.ok"), true)
+    eq(child.lua_get("a.nvim_buf_get_name(0) == path"), true)
+    eq(child.lua_get("state.current.buf == a.nvim_get_current_buf()"), true)
+    eq(child.lua_get("#snapshot().marks > 0"), true)
+  end
+end
+
+T["read_range does not mistake foo.tsx for foo.ts"] = function()
+  child.lua([[
+    vim.fn.writefile({"ts"}, dir .. "/foo.ts")
+    vim.fn.writefile({"tsx"}, dir .. "/foo.tsx")
+    api.open({file=dir .. "/foo.tsx"})
+  ]])
+  local read = [[api.read_range({file=dir .. "/foo.ts",start=1,["end"]=1}).lines]]
+  eq(child.lua_get(read), { "ts" })
+  child.lua([[api.open({file=dir .. "/foo.ts"}); a.nvim_set_current_line("unsaved")]])
+  eq(child.lua_get(read), { "unsaved" })
+end
+
+T["read_range finds an unsaved buffer whose path has brackets"] = function()
+  child.lua([[
+    name = dir .. "/[id].ts"
+    vim.fn.writefile({"disk"}, name)
+    api.open({file=name})
+    a.nvim_set_current_line("unsaved")
+  ]])
+  eq(child.lua_get([[api.read_range({file=name,start=1,["end"]=1}).lines]]), { "unsaved" })
+end
+
+T["read_range finds an unsaved buffer through a symlinked directory"] = function()
+  child.lua([[
+    link = vim.fn.tempname()
+    vim.uv.fs_symlink(dir, link)
+    api.open({file=path})
+    a.nvim_set_current_line("unsaved")
+  ]])
+  eq(
+    child.lua_get([[api.read_range({file=link .. "/sample file.lua",start=1,["end"]=1}).lines]]),
+    { "unsaved" }
+  )
+end
+
+T["read_range finds an unsaved buffer through a hard link"] = function()
+  child.lua([[
+    link = dir .. "/link.lua"
+    vim.uv.fs_link(path, link)
+    api.open({file=path})
+    a.nvim_set_current_line("unsaved")
+  ]])
+  eq(child.lua_get([[api.read_range({file=link,start=1,["end"]=1}).lines]]), { "unsaved" })
+end
+
+for _, method in ipairs({ "open", "read_range" }) do
+  T[method .. " follows a symlink before going up with .."] = function()
+    child.lua([[
+      vim.fn.mkdir(dir .. "/outside/src", "p")
+      vim.fn.mkdir(dir .. "/project")
+      vim.uv.fs_symlink(dir .. "/outside/src", dir .. "/project/link")
+      vim.fn.writefile({"outside"}, dir .. "/outside/main.lua")
+      vim.fn.writefile({"project"}, dir .. "/project/main.lua")
+      vim.cmd("cd " .. vim.fn.fnameescape(dir .. "/project"))
+    ]])
+    eq(
+      child.lua_get(('api.%s({file="link/../main.lua",start=1,["end"]=1}).file'):format(method)),
+      child.lua_get([[dir .. "/outside/main.lua"]])
+    )
+  end
+end
+
+T["a missing file behind a symlink and .. is not replaced by another"] = function()
+  child.lua([[
+    vim.fn.mkdir(dir .. "/outside/src", "p")
+    vim.fn.mkdir(dir .. "/project")
+    vim.uv.fs_symlink(dir .. "/outside/src", dir .. "/project/link")
+    vim.fn.writefile({"project"}, dir .. "/project/main.lua")
+  ]])
+  eq(
+    child.lua_get([[rpc.dispatch("open", {file=dir .. "/project/link/../main.lua"}).error.code]]),
+    "FILE_NOT_FOUND"
+  )
+end
+
+T["a failed open creates no buffer"] = function()
+  child.lua([[
+    before = a.nvim_list_bufs()
+    result = rpc.dispatch("open", {file=path,line=9})
+  ]])
+  eq(child.lua_get("result.error.code"), "INVALID_ARGS")
+  eq(child.lua_get("vim.deep_equal(a.nvim_list_bufs(), before)"), true)
+end
+
+T["read_range returns the same CRLF lines before and after opening"] = function()
+  child.lua([[
+    vim.fn.writefile({"one\r", "two\r"}, path)
+    function read() return api.read_range({file=path,start=1,["end"]=2}).lines end
+  ]])
+  eq(child.lua_get("read()"), { "one", "two" })
+  child.lua("api.open({file=path})")
+  eq(child.lua_get("read()"), { "one", "two" })
+end
+
+T["open centers a line just below the window"] = function()
+  child.lua([[
+    vim.fn.writefile(vim.fn["repeat"]({"  x"}, 200), path)
+    api.open({file=path})
+    height = a.nvim_win_get_height(0)
+    line = height + 1
+    api.open({file=path,line=line})
+  ]])
+  eq(child.lua_get("a.nvim_win_get_cursor(0)"), { child.lua_get("line"), 2 })
+  local offset = child.lua_get("math.abs(vim.fn.winline() - height / 2)")
+  eq(offset <= 1, true)
+end
+
+return T

@@ -92,7 +92,7 @@ AI が起動中の Neovim を操作しながら、コードリーディングを
 
 - MCP のツールと 1 対 1 で対応する関数群：`open` / `step_in` / `step_out` / `references` / `get_location` / `read_range` / `focus` / `clear_focus` / `annotate` / `update_annotation` / `remove_annotation` / `clear_annotations` / `list_annotations` / `start_session` / `end_session`
 - 担当すること
-  - 引数の検証（`vim.validate`）と既定値の補完
+  - 引数の検証と既定値の補完（`vim.validate` は使わない。理由は [lua.md](lua.md)）
   - パスの解決（相対パスは nvim の cwd を基準にする）
   - コアの部品を組み合わせる（例：`step_in` は `nav` でジャンプして `focus` を当てる）
   - `state` の更新と、最後の `redraw` を 1 回だけ実行する
@@ -205,12 +205,12 @@ LSP を使ってジャンプし、**移動履歴をスタックで持つ**（ス
 
 | API | 内容 |
 |---|---|
-| `open(file, line?, col?)` | ファイルを開いて指定位置へ移動 |
+| `open(file, line?)` | ファイルを開いて指定した行へ移動 |
 | `step_in(symbol?, line?)` | 定義へジャンプ（gd 相当）。`symbol` を渡すと、現在の表示範囲からそのシンボルを探してカーソルを置き、そこから定義へ飛ぶ。移動前の位置をスタックに積む |
 | `step_out()` | スタックから 1 つ戻る（`<C-o>` 相当。ただし AI の移動だけを対象にする） |
 | `references(symbol?)` | 参照一覧を返す（移動はしない） |
 | `get_location()` | 現在のファイル・行・列・カーソル下の単語・関数名を返す |
-| `read_range(file?, start, end)` | 指定範囲のテキストを行番号付きで返す（AI が読むためのもの。表示は変えない） |
+| `read_range(file?, start, end)` | 指定範囲のテキストを行番号付きで返す（AI が読むためのもの。表示は変えない）。一度に 500 行まで |
 
 - `step_in` が返すもの：ジャンプ先の `file` / `line` / `col` と、その周辺のコード（定義全体。取れなければ ±N 行）。これで AI は追加の read をせずに解説へ進める。
 - 定義が複数ある場合は候補一覧を返し、ジャンプはしない。

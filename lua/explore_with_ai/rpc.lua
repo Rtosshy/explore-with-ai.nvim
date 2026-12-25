@@ -22,8 +22,16 @@ M.protocol = 1
 ---@field result? any
 ---@field error? explore_with_ai.rpc.Error
 
+local api = require("explore_with_ai.api")
+
 ---@type table<string, fun(params: table): any>
-local methods = {}
+local methods = {
+  get_location = api.get_location,
+  read_range = api.read_range,
+  open = api.open,
+  focus = api.focus,
+  clear_focus = api.clear_focus,
+}
 
 function methods.hello()
   return {
@@ -42,7 +50,11 @@ function M.dispatch(method, params)
   if fn == nil then
     return {
       ok = false,
-      error = { code = "INVALID_ARGS", message = "unknown method: " .. tostring(method) },
+      error = {
+        code = "INVALID_ARGS",
+        message = "unknown method: " .. tostring(method),
+        data = { arg = "method" },
+      },
     }
   end
 
@@ -52,7 +64,11 @@ function M.dispatch(method, params)
   elseif type(params) ~= "table" then
     return {
       ok = false,
-      error = { code = "INVALID_ARGS", message = "params must be a table, got " .. type(params) },
+      error = {
+        code = "INVALID_ARGS",
+        message = "params must be a table, got " .. type(params),
+        data = { arg = "params" },
+      },
     }
   end
 

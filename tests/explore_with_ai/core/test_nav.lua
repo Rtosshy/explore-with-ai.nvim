@@ -1,0 +1,50 @@
+local child = MiniTest.new_child_neovim()
+local eq = MiniTest.expect.equality
+
+local T = MiniTest.new_set({
+  hooks = {
+    pre_case = function()
+      child.restart({ "-u", "tests/minimal_init.lua" })
+      child.lua([[
+        nav = require("explore_with_ai.core.nav")
+        vim.bo.filetype = "lua"
+        vim.api.nvim_buf_set_lines(0, 0, -1, false, {
+          "local function outer()",
+          "  local function inner() return 1 end",
+          "  return function() return 2 end",
+          "end",
+          "local x = function() return 3 end",
+        })
+      ]])
+    end,
+    post_once = child.stop,
+  },
+})
+
+T["parses without highlighting and finds the innermost declaration"] = function()
+  eq(child.lua_get("nav.enclosing_function(0, 2, 26)"), "inner")
+end
+
+T["skips an anonymous function inside a named one"] = function()
+  eq(child.lua_get("nav.enclosing_function(0, 3, 23)"), "outer")
+end
+
+T["omits the name for a top-level anonymous function"] = function()
+  eq(child.lua_get("nav.enclosing_function(0, 5, 25) == nil"), true)
+end
+
+T["does not require a parser"] = function()
+  child.lua([[vim.bo.filetype = "no_such_parser"]])
+  eq(child.lua_get("nav.enclosing_function(0, 1, 0) == nil"), true)
+end
+
+for name, parse in pairs({ ["returns nil"] = "return nil", raises = "error('boom')" }) do
+  T["omits the name when parse " .. name] = function()
+    child.lua(([[
+      vim.treesitter.get_parser = function() return {parse = function() %s end} end
+    ]]):format(parse))
+    eq(child.lua_get("nav.enclosing_function(0, 2, 26) == nil"), true)
+  end
+end
+
+return T
