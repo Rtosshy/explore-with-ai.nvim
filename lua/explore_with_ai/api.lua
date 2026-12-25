@@ -69,6 +69,10 @@ local function absolute(file)
   if not vim.startswith(file, "/") and not vim.startswith(file, "~/") and file ~= "~" then
     file = vim.fs.joinpath(cwd(), file)
   end
+  -- normalize() drops "dir/.." without looking whether dir is a symlink.
+  if ("/" .. file .. "/"):find("/../", 1, true) then
+    file = vim.uv.fs_realpath(vim.fn.fnamemodify(file, ":p")) or file
+  end
   return vim.fs.normalize(file, { expand_env = false })
 end
 
@@ -178,10 +182,15 @@ local function loaded_buffer(path)
       return buf
     end
   end
-  local resolved = vim.fn.resolve(path)
+  -- Neovim uses one buffer per file, whatever the name: a symlink or a hard link.
+  local function identity(name)
+    local stat = vim.uv.fs_stat(name)
+    return stat and stat.dev .. ":" .. stat.ino or vim.fn.resolve(name)
+  end
+  local wanted = identity(path)
   for _, buf in ipairs(bufs) do
     local name = nvim.nvim_buf_get_name(buf)
-    if name ~= "" and vim.fn.resolve(name) == resolved then
+    if name ~= "" and identity(name) == wanted then
       return buf
     end
   end
@@ -362,11 +371,11 @@ function M.open(params)
     total = nvim.nvim_buf_line_count(buf)
   else
     total = #read_file(path)
-    buf = vim.fn.bufadd(path)
   end
   if line then
     integer("line", line, total)
   end
+  buf = buf or vim.fn.bufadd(path)
   nvim.nvim_win_call(win, function()
     show_buffer(buf)
   end)
