@@ -88,3 +88,35 @@ func TestToolErrorsWithNeovim(t *testing.T) {
 		t.Errorf("line out of range: %q", text)
 	}
 }
+
+func TestAnnotationsWithNeovim(t *testing.T) {
+	cs, instance, path := start(t)
+	type args = map[string]any
+	check := func(tool string, arguments args, want string) {
+		t.Helper()
+		res, text := callTool(t, cs, tool, arguments)
+		if res.IsError || !strings.Contains(text, want) {
+			t.Fatalf("%s = %q, want %q", tool, text, want)
+		}
+	}
+	const marks = `return #vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().explore_with_ai_annot_view, 0, -1, {})`
+	check("nvim_open", args{"file": path}, "sample.lua")
+	check("nvim_annotate", args{"line": 2, "text": "Copy x.", "focus": args{"ranges": []args{{"start": 2}}}}, "annotation 1 added above ")
+	eval(t, instance, marks, 1)
+	check("nvim_where", nil, "focus: 2 / annotations: 1")
+	check("nvim_annotation_list", nil, "sample.lua:2: Copy x.")
+	check("nvim_annotation_update", args{"id": 1, "text": "Initialize y."}, "annotation 1 updated")
+	check("nvim_annotation_list", nil, "sample.lua:2: Initialize y.")
+	check("nvim_annotation_remove", args{"id": 1}, "annotation 1 removed")
+	check("nvim_annotation_list", nil, "There are no annotations.")
+	eval(t, instance, marks, 0)
+
+	check("nvim_annotate", args{"line": 3, "position": "below", "text": "Print both."}, "annotation 2 added below ")
+	check("nvim_clear", args{"scope": "focus"}, "cleared focus")
+	check("nvim_where", nil, "focus: none / annotations: 1")
+	check("nvim_clear", nil, "cleared focus and annotations")
+	check("nvim_where", nil, "focus: none / annotations: 0")
+	eval(t, instance, marks, 0)
+	eval(t, instance, "return vim.bo.modified", false)
+	eval(t, instance, "return vim.fn.undotree().seq_last", 0)
+}

@@ -71,29 +71,101 @@ var tools = []tool{
 		description: "Highlight one or more line ranges of the file in the reading window, and scroll to the first one if it is not visible. " +
 			"Replaces the previous highlight.",
 		method: "focus",
+		schema: json.RawMessage(focusSchema),
+		format: format.Focus,
+	},
+	{
+		name:        "nvim_annotate",
+		title:       "Explain a line",
+		description: "Add a short plain-text explanation in the reading window. Optionally highlight ranges in the same call.",
+		method:      "annotate",
 		schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"ranges": {
-					"type": "array",
-					"minItems": 1,
-					"description": "Put the range the user should look at first.",
-					"items": {
-						"type": "object",
-						"properties": {
-							"start": {"type": "integer", "minimum": 1, "description": "First line, 1-based."},
-							"end": {"type": "integer", "minimum": 1, "description": "Last line, inclusive. Defaults to start."},
-							"symbol": {"type": "string", "minLength": 1, "description": "Name to emphasize inside the range."},
-							"occurrence": {"type": "integer", "minimum": 1, "description": "Emphasize only the n-th match of symbol in the range, 1-based. Defaults to all."}
-						},
-						"required": ["start"],
-						"additionalProperties": false
-					}
-				}
+				"line": {"type": "integer", "minimum": 1, "description": "Line to explain, 1-based."},
+				"text": ` + annotationTextSchema + `,
+				"position": {"type": "string", "enum": ["above", "below"], "description": "Defaults to above."},
+				"focus": ` + focusSchema + `
 			},
-			"required": ["ranges"],
+			"required": ["line", "text"],
 			"additionalProperties": false
 		}`),
-		format: format.Focus,
+		format: format.Annotate,
+	},
+	{
+		name:        "nvim_annotation_update",
+		title:       "Update an annotation",
+		description: "Replace the text of an annotation by ID without moving it.",
+		method:      "update_annotation",
+		schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"id": {"type": "integer", "minimum": 1},
+				"text": ` + annotationTextSchema + `
+			},
+			"required": ["id", "text"],
+			"additionalProperties": false
+		}`),
+		format: format.AnnotationUpdate,
+	},
+	{
+		name:        "nvim_annotation_remove",
+		title:       "Remove an annotation",
+		description: "Remove one annotation by ID.",
+		method:      "remove_annotation",
+		schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {"id": {"type": "integer", "minimum": 1}},
+			"required": ["id"],
+			"additionalProperties": false
+		}`),
+		format: format.AnnotationRemove,
+	},
+	{
+		name:        "nvim_annotation_list",
+		title:       "List annotations",
+		description: "List annotations across buffers with their IDs, current locations and text, including hidden annotations.",
+		method:      "list_annotations",
+		readOnly:    true,
+		schema:      json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
+		format:      format.AnnotationList,
+	},
+	{
+		name:        "nvim_clear",
+		title:       "Clear focus or annotations",
+		description: "Clear the highlight, all annotations, or both (default).",
+		method:      "clear",
+		schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {"scope": {"type": "string", "enum": ["focus", "annotations", "all"]}},
+			"additionalProperties": false
+		}`),
+		format: format.Clear,
 	},
 }
+
+const annotationTextSchema = `{"type": "string", "pattern": "\\S", "description": "Plain text with optional line breaks. Aim for 3 to 5 lines."}`
+
+const focusSchema = `{
+	"type": "object",
+	"properties": {
+		"ranges": {
+			"type": "array",
+			"minItems": 1,
+			"description": "Put the range the user should look at first.",
+			"items": {
+				"type": "object",
+				"properties": {
+					"start": {"type": "integer", "minimum": 1, "description": "First line, 1-based."},
+					"end": {"type": "integer", "minimum": 1, "description": "Last line, inclusive. Defaults to start."},
+					"symbol": {"type": "string", "minLength": 1, "description": "Name to emphasize inside the range."},
+					"occurrence": {"type": "integer", "minimum": 1, "description": "Emphasize only the n-th match of symbol in the range, 1-based. Defaults to all."}
+				},
+				"required": ["start"],
+				"additionalProperties": false
+			}
+		}
+	},
+	"required": ["ranges"],
+	"additionalProperties": false
+}`

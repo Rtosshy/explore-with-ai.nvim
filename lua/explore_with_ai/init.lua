@@ -9,28 +9,144 @@ local M = {}
 M.version = "0.0.0-dev"
 
 ---@class explore_with_ai.Config
-local defaults = {}
+---@field keymaps? explore_with_ai.Keymaps|false false defines none of them
+local defaults = {
+  ---@class explore_with_ai.Keymaps
+  ---@field toggle_annotations? string|false
+  ---@field clear? string|false
+  keymaps = {
+    toggle_annotations = "<leader>ah",
+    clear = "<leader>ac",
+  },
+}
 
 M.config = vim.deepcopy(defaults)
 
 --- Refresh the colours on background changes even without a colorscheme,
 --- when changing 'background' does not fire ColorScheme.
 local function setup_highlights()
-  local focus = require("explore_with_ai.core.focus")
-  focus.define_highlights()
+  local function define()
+    require("explore_with_ai.core.focus").define_highlights()
+    require("explore_with_ai.core.annot").define_highlights()
+  end
+  define()
   local group = vim.api.nvim_create_augroup("explore_with_ai_highlights", { clear = true })
-  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = focus.define_highlights })
+  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = define })
   vim.api.nvim_create_autocmd("OptionSet", {
     group = group,
     pattern = "background",
-    callback = focus.define_highlights,
+    callback = define,
   })
+end
+
+--- Draws annotations again when their lines or the room for them changed.
+--- Neovim has no event for a sign column that appears, so check on redraw.
+local function setup_redraw()
+  local state = require("explore_with_ai.state")
+  local pending = {}
+  local function redraw(buf)
+    if pending[buf] then
+      return
+    end
+    pending[buf] = true
+    -- Extmarks cannot change during a redraw. BufWinEnter needs the delay too:
+    -- Neovim resets 'topfill' after it.
+    vim.schedule(function()
+      pending[buf] = nil
+      local ok, err = pcall(require("explore_with_ai.api").redraw_annotations, buf)
+      if not ok then
+        state.drawn[buf] = nil -- or every redraw would try again
+        vim.notify_once("explore-with-ai: annotations: " .. tostring(err), vim.log.levels.WARN)
+      end
+    end)
+  end
+  vim.api.nvim_set_decoration_provider(
+    vim.api.nvim_create_namespace("explore_with_ai_annot_redraw"),
+    {
+      -- Not on_win: a sign column that appears is known only after the redraw.
+      on_end = function()
+        for buf in pairs(state.drawn) do
+          if require("explore_with_ai.api").annotations_are_stale(buf) then
+            redraw(buf)
+          end
+        end
+      end,
+    }
+  )
+  local group = vim.api.nvim_create_augroup("explore_with_ai_annotations", { clear = true })
+  -- Neovim leaves virtual lines above line 1 hidden after a jump to the top.
+  -- Only on arrival: the user can still scroll them away.
+  vim.api.nvim_create_autocmd("WinScrolled", {
+    group = group,
+    callback = function()
+      for key, change in pairs(vim.v.event) do
+        local win = tonumber(key)
+        if win and change.topline < 0 and vim.api.nvim_win_is_valid(win) then
+          local drawn = state.drawn[vim.api.nvim_win_get_buf(win)]
+          if drawn and (drawn.above_first or 0) > 0 then
+            require("explore_with_ai.core.annot").show_above_first_line(win)
+          end
+        end
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("BufWinEnter", {
+    group = group,
+    callback = function(args)
+      if state.drawn[args.buf] then
+        state.drawn[args.buf] = {}
+        redraw(args.buf)
+      end
+    end,
+  })
+end
+
+local actions = {
+  toggle_annotations = {
+    desc = "Hide or show AI annotations",
+    run = function()
+      local hidden = require("explore_with_ai.api").toggle_annotations()
+      vim.notify("explore-with-ai: annotations " .. (hidden and "hidden" or "shown"))
+    end,
+  },
+  clear = {
+    desc = "Clear AI annotations and highlights",
+    run = function()
+      require("explore_with_ai.api").clear({})
+    end,
+  },
+}
+
+--- Removes the mappings of an earlier setup(), unless the user replaced them.
+---@param configured explore_with_ai.Keymaps|false
+local function remove_keymaps(configured)
+  for name, action in pairs(actions) do
+    local lhs = configured and configured[name]
+    if lhs and vim.fn.maparg(lhs, "n", false, true).callback == action.run then
+      vim.keymap.del("n", lhs)
+    end
+  end
+end
+
+---@param configured explore_with_ai.Keymaps|false
+---@param chosen table the keymaps the user passed to setup()
+local function setup_keymaps(configured, chosen)
+  for name, action in pairs(actions) do
+    local lhs = configured and configured[name]
+    -- A default must not replace a mapping of the user.
+    if lhs and (chosen[name] or vim.fn.maparg(lhs, "n") == "") then
+      vim.keymap.set("n", lhs, action.run, { desc = action.desc })
+    end
+  end
 end
 
 ---@param opts? explore_with_ai.Config
 function M.setup(opts)
+  remove_keymaps(M.config.keymaps)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
   setup_highlights()
+  setup_redraw()
+  setup_keymaps(M.config.keymaps, opts and opts.keymaps or {})
   require("explore_with_ai.core.registry").start()
 end
 
