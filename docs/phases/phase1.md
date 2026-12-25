@@ -10,16 +10,15 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 
 | モジュール | 作るもの |
 |---|---|
-| `init.lua` | `setup()`：ハイライトグループ（`ReadWithAiFocusLine` / `ReadWithAiFocusWord` / `ReadWithAiDim`）の定義、`ColorScheme` での定義し直し、`registry` の開始 |
+| `init.lua` | `setup()`：ハイライトグループ（`ReadWithAiFocusLine` / `ReadWithAiFocusWord`）の定義、`ColorScheme` と `OptionSet background` での定義し直し、`registry` の開始 |
 | `rpc.lua` | `dispatch(method, params)`。戻り値を `{ ok, result }` / `{ ok = false, error = { code, message, data } }` にそろえる。`pcall` でエラーを捕まえる。`hello` メソッド（`protocol = 1`） |
 | `api.lua` | `get_location` / `read_range` / `open` / `focus` / `clear_focus` |
 | `state.lua` | `win`（AI が操作するウィンドウ）と `current`（フォーカス） |
-| `core/focus.lua` | 行の背景色・単語の強調・`dim`・表示位置の調整（範囲が収まれば中央、収まらなければ先頭を画面の上に） |
+| `core/focus.lua` | 複数の行範囲の背景色・範囲ごとの単語の強調・表示位置の調整（最初の範囲が全部見えていなければ、中央に。収まらなければ先頭を画面の上に） |
 | `core/registry.lua` | 自分の `servers/<pid>.json` の書き出し（`VimEnter` / `DirChanged` / `FocusGained` で更新、`VimLeavePre` で削除） |
 | `core/nav.lua`（一部） | treesitter で、位置を囲む関数の名前を求める（`get_location` / `open` の結果に使う）。取れなければ `nil` |
 
 - パスの解決（相対パスは nvim の cwd が基準）は `api` で行う。
-- `focus` の `opts.mode` は `none` と `dim` の両方を作る。既定は `dim`。
 
 ### MCP 側
 
@@ -57,6 +56,7 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 | `NO_LSP` / `NO_DEFINITION` / `AMBIGUOUS` / `LSP_TIMEOUT` / `STACK_EMPTY` | LSP を使わないので発生しない | → Phase 3 |
 | `nvim_open` の `symbol` 引数 | 同じ行の中での位置合わせは `step_in` と一緒に作る。このフェーズは `line` だけ | → Phase 3 |
 | 展開ビュー | | → Phase 4 |
+| 範囲の外を暗くする（dim） | 構文の色を上書きして邪魔になり、範囲が複数だと画面がまだらになる。背景色と単語の強調で足りるか、使ってから判断する（#79） | → 未定 |
 | 折りたたみ（fold）による範囲外の非表示 | 仕様で保留中 | → 未定 |
 | `state.win` を AI から切り替える手段 | 最初の current window に固定する。ウィンドウが閉じられたら、次の操作のときの current window を使い直すだけにする | → 未定 |
 | ユーザーの手動移動と AI の移動がぶつかったときの調停 | 仕様の未決事項。このフェーズでは AI の操作をそのまま実行する | → 未定 |
@@ -71,7 +71,7 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 - [ ] nvim をあとから起動しても、次のツール呼び出しで繋がる。nvim を再起動しても繋ぎ直せる
 - [ ] 死んだ pid のエントリ（ソケットだけ残っているもの）を選ばない
 - [ ] Lua とプロトコルのバージョンが合わないとき、`PROTOCOL_MISMATCH` とヒントを返す
-- [ ] `nvim_focus` の後、範囲外が暗くなり、単語が強調され、範囲が画面に収まっている
+- [ ] `nvim_focus` の後、範囲の行の背景色が変わり、単語が強調され、最初の範囲が画面に収まっている。最初の範囲がもともと見えていたときは、スクロールもカーソルも動かない
 - [ ] カラースキームを切り替えてもハイライトが消えない
 - [ ] ここまでの操作で、対象のバッファの `&modified` が 0 のまま・undo 履歴が増えていない
 - [ ] テスト
@@ -81,5 +81,5 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 ## 未決事項
 
 - [ ] `nvim_read` で一度に返してよい行数の上限（長すぎるときに切るか、エラーにするか）
-- [ ] `focus` の表示位置の調整で、ユーザーのスクロールをどこまで上書きしてよいか（毎回 `zz` 相当にするか、範囲が画面内にあれば動かさないか）
+- [x] `focus` の表示位置の調整で、ユーザーのスクロールをどこまで上書きしてよいか → 最初の範囲が全部見えていれば動かさない。見えていなければ中央に（収まらなければ先頭を画面の上に）合わせ、カーソルもそのときだけ動かす（[仕様](../spec/lua.md)）
 - [x] `servers.json` を複数の nvim が同時に書き換えたときの扱い → nvim ごとに別ファイル（`servers/<pid>.json`）にして、競合が起きないようにした（[仕様](../spec/README.md)）

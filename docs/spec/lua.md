@@ -14,7 +14,7 @@ lua/read_with_ai/
 ├── state.lua         # 状態（AI が操作するウィンドウ・ジャンプ履歴・フォーカス・解説）
 └── core/             # L1
     ├── nav.lua       # LSP 定義・参照、ファイルを開く、treesitter で関数の範囲
-    ├── focus.lua     # フォーカスのハイライト・dim・スクロール位置
+    ├── focus.lua     # フォーカスのハイライト・スクロール位置
     ├── annot.lua     # 解説（virt_lines）の追加・更新・削除・再描画
     ├── layout.lua    # 折り返し・表示幅の計算（純粋関数）
     ├── view.lua      # 展開ビュー（行のリスト・展開・閉じる・描き直し・位置の変換）
@@ -25,7 +25,7 @@ lua/read_with_ai/
 
 - **バッファを変更しない**：使うのは extmark・ウィンドウローカルなオプション・カーソル移動だけ。`nvim_buf_set_lines` などは使わない。
 - **ユーザーの設定を壊さない**：ウィンドウオプションやfoldの設定は変更しない（折りたたみは保留中）。
-- **名前空間を役割ごとに分ける**：`read_with_ai_focus` / `read_with_ai_dim` / `read_with_ai_annot`。消すときは名前空間ごと消す。
+- **名前空間を役割ごとに分ける**：`read_with_ai_focus` / `read_with_ai_annot`。消すときは名前空間ごと消す。
 - **対象ウィンドウ**：AI が操作するウィンドウを `state.win` に固定する。最初は current window を使う。ユーザーが別のウィンドウへ移っても、AI はそのウィンドウを操作し続ける（`nvim_win_call` を使う）。
 - 描画後は `vim.cmd.redraw()` を実行する。ターミナルにフォーカスがなくても画面が更新されるようにするため。
 
@@ -34,7 +34,7 @@ lua/read_with_ai/
 ### `open(file, line?, col?)`
 1. `nvim_win_call(state.win, function() vim.cmd.edit(file) end)` で開く。
 2. `nvim_win_set_cursor(state.win, {line, col})` で位置を合わせる。
-3. `focus(line, line)` を呼ぶ。
+3. `focus({ { start = line } })` を呼ぶ。
 4. 戻り値：`{ file, line, col, symbol = 関数名 }`（関数名は treesitter で囲んでいるノードから取る）
 
 ### `step_in(symbol?, line?)`
@@ -57,21 +57,48 @@ lua/read_with_ai/
 ### `references(symbol?)`
 - `textDocument/references` を同期で取得し、`{file, line, text}[]` を返す。移動はしない。
 
-### `focus(start, end, word?, opts?)`
-1. `read_with_ai_focus` 名前空間をクリアする。
-2. 範囲の各行に `line_hl_group = "ReadWithAiFocusLine"` を付ける。
-3. `word` があれば範囲内を検索し、最初に見つかった位置に `hl_group = "ReadWithAiFocusWord"` を付けて、カーソルもそこへ移す。
-4. `opts.mode` に応じて、範囲の外側を処理する（下の「範囲外の扱い」を参照）。
-5. 表示位置を合わせる：範囲が画面に収まるなら中央に、収まらなければ `start` が画面の上になるように `topline` を設定する。
-   - **このとき、仮想行（解説）の高さも含めて計算する**。`nvim_win_text_height(win, {start_row, end_row})` を使えば、仮想行を含んだ画面上の行数が取れる。
-6. `priority` は treesitter のハイライト（100）より高く（例：200）する。
+### `focus(ranges)`
 
-### 範囲外の扱い：`opts.mode = "none" | "dim"`
+`ranges` は `{ start, end?, symbol?, occurrence? }` のリスト（1 始まり、`end` を省略すると `start` と同じ行）。最初の範囲を「主役」として扱う。
 
-| モード | 実装 | 長所 | 短所 |
-|---|---|---|---|
-| `none` | 何もしない | 邪魔にならない | フォーカス範囲がやや目立ちにくい |
-| `dim`（デフォルト案） | `read_with_ai_dim` 名前空間で、範囲外の全行に `hl_group = "ReadWithAiDim"`（`Comment` 系の淡い色）と `hl_eol = true` を付ける。`priority` は treesitter より高くする | ユーザーの fold 設定に一切触らない。スクロールすれば周りも読める | 範囲外も画面を占める |
+**api と core の分担**：引数のチェック（行番号がバッファの中か、`start <= end` か）と、エラーコード（`INVALID_ARGS` / `SYMBOL_NOT_FOUND`）を作るのは `api`。`core/focus.lua` は正しい値が来る前提で描き、状態を持たない。`state.current` を書くのは `api`。
+
+1. **単語を探す**（何か描く前に全部探す）。範囲ごとに、範囲の中の行から `symbol` を探す。
+   - 文字列としてそのまま探す（正規表現にしない）。大文字と小文字は区別する。
+   - 単語の境界は、`symbol` の端が識別子の文字のときだけ確かめる（`err` は `error` に当たらない。`->` はそのまま探せる）。識別子の文字は `[%w_]` と 0x80 以上のバイト（多バイト文字）。`iskeyword` はバッファごとに違うので使わない。
+   - `occurrence` を省略すると、範囲の中で見つかったものを全部強調する。`occurrence = n` なら上から n 番目だけ。
+   - 行をまたぐ `symbol` には対応しない。
+   - **1 つでも見つからなければ（`occurrence` が見つかった数より大きい場合も）、何も描かずに失敗を返す**。`api` は `SYMBOL_NOT_FOUND` にし、見つかった数を `data` に入れる。
+2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`read_with_ai_focus` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。
+3. **ハイライトグループを定義する**（`define_highlights()`、`default = true`）。`setup()` を通らずに呼ばれても色が付くようにするため、毎回呼ぶ。
+4. **行を描く**：重なっている範囲と隣り合う範囲は 1 つにまとめ、範囲ごとに extmark を 1 個置き、`hl_group = "ReadWithAiFocusLine"` と `hl_eol = true` を付ける。
+   - `line_hl_group` は使わない。priority に関係なく、`hl_group` で付けた単語の強調より上に来て、単語の色を消してしまう。
+   - extmark の終わりは、範囲の最後の行の**次の行の先頭**（0 始まりで `end_row = end`, `end_col = 0`）にする。`hl_eol` は、extmark の中に行末を含む行だけを行末より右まで塗るため。範囲がバッファの最後の行で終わっても、この位置はバッファの終わりとして受け付けられる。
+5. **単語を描く**：見つかった位置に `hl_group = "ReadWithAiFocusWord"` を付ける。
+6. **表示位置とカーソル**：最初の範囲だけを見て決める。
+   - 最初の範囲の行が閉じた fold に隠れていれば、その行が見えるまで `:{行}foldopen` で 1 段ずつ開く。`zv` と違ってカーソルを動かさずに済む。
+   - 最初の範囲が、すぐ上と下の仮想行も含めて**全部**画面に見えていれば、スクロールもカーソルも動かさない。見るのは縦方向だけで、`nowrap` で単語が画面の右に外れていても動かさない。
+   - 見えていなければ、カーソルを移してからスクロールする。nvim はカーソルを画面の外に置けない（`winrestview({ topline })` だけを変えても、redraw のときにカーソルが見える位置へ戻される）ため。
+     - カーソルの行き先：次の順に置いてみて、範囲が全部（画面に収まらない範囲なら `start` が）見えたままになる最初の位置にする。nvim は `scrolloff` のぶんまで見えるようにスクロールし直すので、結果を計算で予測せず、置いた後の表示で確かめる。
+       1. 最初の範囲で強調した単語の、最初の位置
+       2. 範囲の先頭の行の、最初の空白でない文字
+       3. 範囲の真ん中の行（範囲が画面に収まるときだけ。行番号ではなく、折り返しと仮想行を含めた画面上の高さの真ん中。`scrolloff` が大きくても範囲が切れにくい）。だめなら、そこから前後へ 1 行ずつ広げて範囲の中の行を順に試す
+       - どれもだめで、範囲が画面に収まるなら、`topline` を中央寄せの位置から上下に 1 行ずつずらして、同じ順にもう一度試す。中央から少しずれても、範囲が全部見えるほうを優先する。
+       - それでもだめなら、範囲の先頭の行の行頭にする。仮想行や折り返しが偏っていると、`scrolloff` によっては範囲を全部見せられる位置が 1 つもないことがある。
+     - スクロール：範囲が画面に収まるなら範囲の中央を画面の中央に、収まらなければ `start` が画面の上になるように `topline` を設定する。
+     - `scrolloff` があると、`start` を画面の一番上にしても nvim がその分だけ上へ戻す。範囲の上に数行の文脈が見える動きとして受け入れる（ウィンドウのオプションは変えない）。
+   - **高さは仮想行（解説）と折り返しも含めて計算する**。`nvim_win_text_height(win, {start_row, end_row})` を使えば、仮想行を含んだ画面上の行数が取れる。
+7. `priority`：`ReadWithAiFocusLine` は treesitter のハイライト（100）より高い 200、`ReadWithAiFocusWord` はそれより高い 210。
+8. `vim.cmd.redraw()` する。
+9. 戻り値（`core/focus.apply(win, ranges)`）
+   - 成功：描いた範囲と、強調した単語の位置。`{ ranges = { { start, end, words = { { line, col, end_col } } } } }`。範囲は渡された順のまま（まとめる前のもの）で、`start` / `end` は名前付きのフィールド、`words` の要素は順番で持つ（`line` は 1 始まり、`col` は 0 始まりのバイト位置、`end_col` はその次の位置）。`symbol` のない範囲の `words` は空。`state.current` と、あとで印（#76）にするときに使う。
+   - 失敗：`nil, { index, symbol, found }`。`index` は単語が見つからなかった最初の範囲が何番目か（1 始まり）、`found` はその範囲で見つかった数。前のハイライト・表示位置・カーソル・fold はそのまま残る。
+
+**同じバッファを開いている別のウィンドウ**：extmark はバッファに付くので、そちらにもハイライトが出る。ウィンドウを限定する `nvim__ns_set` は実験的な API なので、いまは使わない。
+
+### 【保留】範囲の外を暗くする（dim）
+
+範囲の外の構文の色を全部上書きしてしまい、範囲が複数あると画面がまだらになるため、いったん作らない。行の背景色と単語の強調だけで場所を示す。作るときの案は #79 にまとめた。
 
 ### 【保留】折りたたみ（fold）
 
@@ -101,7 +128,7 @@ lua/read_with_ai/
 | 問題 | 対応 |
 |---|---|
 | **1 行目の上に置いた解説が見えない**（`virt_lines_above` を 1 行目に付けても、`topline = 1` のままだと表示されない） | `vim.fn.winrestview({ topline = 1, topfill = 解説の行数 })` を実行する |
-| **閉じた fold の中の解説は表示されない**（fold が丸ごと 1 行になる） | ユーザーが自分で畳んだ場合も同じことが起きる。`annotate` / `focus` のときに、対象の行が閉じた fold の中にあれば（`foldclosed(line) ~= -1`）、`zv` でその部分だけ開く |
+| **閉じた fold の中の解説は表示されない**（fold が丸ごと 1 行になる） | ユーザーが自分で畳んだ場合も同じことが起きる。`annotate` / `focus` のときに、対象の行が閉じた fold の中にあれば（`foldclosed(line) ~= -1`）、`:{行}foldopen` でその部分だけ開く |
 | 解説の行には行番号が付かず、`j` / `k` でも止まらない | 仕様どおり（読むための表示なので） |
 | 解説の付いた行をユーザーが編集・削除した場合 | extmark は行に追従する。行が消えると extmark は消えずに隣の行へ寄るので、`state` 側の行番号は `nvim_buf_get_extmark_by_id` で取り直す |
 
@@ -145,13 +172,16 @@ view = {
 
 | グループ | 用途 | 初期値の案 |
 |---|---|---|
-| `ReadWithAiFocusLine` | フォーカス範囲の行 | `bg` を少しだけ明るくする |
-| `ReadWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字 |
-| `ReadWithAiDim` | 範囲外を暗くする | `Comment` にリンク |
+| `ReadWithAiFocusLine` | フォーカス範囲の行の背景 | `Normal` の `bg` を少しだけ明るく（ライトテーマなら暗く）した色を計算する。`CursorLine` と同じ色にならないようにずらす。cterm の色は `CursorLine` のものを写す。`Normal` に `bg` がない（透過の端末など）ときは `CursorLine` にリンク |
+| `ReadWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字（cterm の色も付ける） |
 | `ReadWithAiAnnotation` | 解説 | 緑系のイタリック |
 | `ReadWithAiAnnotationSign` | 解説の先頭の目印 | `DiagnosticInfo` にリンク |
 
-カラースキームを切り替えても消えないように、`ColorScheme` の autocmd で定義し直す。
+カラースキームを切り替えても消えないように、`ColorScheme` と `OptionSet background` の autocmd で定義し直す（カラースキームを指定していないと、`background` を変えても `ColorScheme` は発火しない）。`ReadWithAiFocusLine` の色もここで計算し直す。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
+
+`ReadWithAiFocusLine` の計算した色は、内部用のグループ `ReadWithAiFocusLineAuto` に `default` なしで入れ、`ReadWithAiFocusLine` は `default = true` でそこへリンクする。`default = true` の定義は前の定義を置き換えないので、色を直接入れると、背景が変わっても古い色が残ってしまうため。ユーザーが上書きするのは `ReadWithAiFocusLine` のほうで、そうすればリンクごと置き換わる。
+
+`termguicolors` の値は見ず、GUI の色と cterm の色を 1 つの定義に両方入れる。nvim は端末の応答を待って、`setup()` より後に `termguicolors` をオンにすることがある。オンになった時点で定義し直さなくても、正しい色が出るようにするため。
 
 ## 状態（`state.lua`）
 
@@ -159,7 +189,7 @@ view = {
 state = {
   win = nil,             -- AI が操作するウィンドウ
   stack = {},            -- step_in の履歴: { file, line, col, range }
-  current = nil,         -- 現在のフォーカス: { buf, range, word }
+  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } } }
   annotations = {},      -- id -> { buf, extmark_id, text, position }
 }
 ```
@@ -167,6 +197,8 @@ state = {
 ## 検証済みのこと（nvim v0.12.7 で確認）
 
 - extmark（`line_hl_group` / `virt_lines`）を付けても `&modified` は立たず、undo 履歴も増えない。
+- `line_hl_group` は priority に関係なく、同じ行の `hl_group` の背景色より上に表示される（priority 200 の `line_hl_group` が、priority 210 の `hl_group` を隠す）。
+- `hl_group` + `hl_eol = true` の extmark は、終わりが次の行の先頭（`end_col = 0`）なら、空の行も含めて範囲の各行を行末より右まで塗る。終わりが最後の行の行末だと、その行は行末より右が塗られない。
 - `virt_lines` は自動で折り返されない。200 文字の解説も、80 列のウィンドウで 1 行のまま表示される。
 - `virt_lines_above` を 1 行目に付けた場合、`topfill` を設定しないと表示されない。
 - 閉じた fold の中の行に付けた `virt_lines` は表示されない（高さに数えられない）。
