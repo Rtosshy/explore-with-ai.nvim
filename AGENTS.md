@@ -1,0 +1,62 @@
+# AGENTS.md
+
+AI が起動中の Neovim を操作しながらコードリーディングを解説するための、Neovim プラグイン（Lua）と MCP サーバー（Go）。
+
+このファイルは入口です。詳しいことは `docs/` にあり、ここには書き写しません。食い違ったら `docs/` が正しい。
+
+## 最初に読むもの
+
+| 知りたいこと | 場所 |
+|---|---|
+| 全体の設計・層の境界・ツールと API の対応 | [docs/spec/README.md](docs/spec/README.md) |
+| Lua 側 / MCP 側の実装設計 | [docs/spec/lua.md](docs/spec/lua.md) / [docs/spec/mcp.md](docs/spec/mcp.md) |
+| いま作っているもの・作らないもの | [docs/phases/README.md](docs/phases/README.md) と各 `phaseN.md` |
+| コードの書き方 | [docs/conventions.md](docs/conventions.md) |
+| 技術的な判断の理由 | [docs/adr/](docs/adr/) |
+
+## 構成
+
+- `lua/read_with_ai/` … プラグイン本体。`rpc.lua` が唯一の入口（`rpc.dispatch`）、`core/` が部品。
+- `mcp/` … Go の MCP サーバー（`cmd/read-with-ai-mcp`、`internal/`）。
+- `tests/` … Lua のテスト（mini.test）。`tests/<require のパス>/test_<モジュール>.lua`。
+- `bin/` … `build` の出力先（git 管理外）。
+
+## コマンド
+
+開発シェル（`nix develop`、または direnv）の中で実行する。`menu` で一覧が出る。Makefile は使わない。
+
+- `precommit` … `fmt-check` → `vet` → `test-all`。**コミット前に必ず通す。**
+- `fmt` … Lua・Go・Nix を整形（treefmt）。
+- `test-lua [ファイル...]` … Lua のテスト。1 ファイルだけなら `test-lua tests/read_with_ai/test_init.lua`。
+- `test-go` / `test-integration` … Go の単体テスト / 本物の nvim を起動するテスト。
+- `build` … `bin/read-with-ai-mcp` を作る。
+
+nvim は開発シェルに入っておらず、PATH にあるものを使う。新しいファイルは `git add` しないと flake（`nix fmt`・`nix flake check`）から見えない。
+
+## 守ること（特に間違えやすいもの）
+
+- **ユーザーのバッファとファイルを書き換えない。** 表示はすべて extmark。テストでは `&modified` が 0 のままで undo 履歴が増えないことを確かめる。
+- **状態は Lua が持つ**（`state.lua` だけ）。MCP は状態を持たず、nvim API を直接呼ばず、`rpc.dispatch` だけを呼ぶ。
+- **1 ツール = 1 RPC、すべて同期。** 複合操作は Lua の公開 API にまとめる。
+- Lua は構造化データを返し、AI 向けの文章に整形するのは MCP。
+- 公開 API の行番号は **1 始まり**。
+- Go は **stdout に何も書かない**（MCP の stdio が壊れる）。ログは `slog` で stderr。
+- go-client の型は `internal/nvimconn` の外に出さない（例外は `internal/nvimtest`）。
+- `require` しただけで副作用を起こさない。登録は `setup()` で、`setup()` なしでも初期値で動くように。
+- ツールを追加・変更したら MCP の `instructions` の説明も直す。
+- フェーズの非ゴールに手を出したくなったら、先に `docs/phases/` を書き換える。
+
+## テストの書き方
+
+- 単体テストを小さく、たくさん書く。分岐の多い処理は小さな関数に分けて関数ごとにテストする。
+- テストのためだけに出す内部関数は `_` で始めて `---@package` を付け、それを呼ぶテストファイルの先頭に `---@diagnostic disable: invisible`。
+- Lua のテストは子プロセスの nvim で動かし、`pre_case` で `child.restart({ "-u", "tests/minimal_init.lua" })`。
+- 本物の nvim を使う Go のテストには `//go:build integration` を付け、`nvimtest.Start(t)` を使う。
+
+## 言語とコミット
+
+- コード・コメント・識別子・コミットメッセージは**英語**。`docs/` は**日本語**。
+- コミットメッセージは命令形の短い件名と、何をなぜ変えたかを書く本文。関係する issue は `#N` で参照する。
+- 作業はブランチを切って PR にする（`main` に直接コミットしない）。
+- 新しい機能は、先に `docs/spec/`（と `docs/phases/`）だけを直すコミットで仕様を決めてから実装する。
+- 実装中に仕様の判断が変わったら、コードと同じコミットで `docs/` も直す。
