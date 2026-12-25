@@ -3,6 +3,7 @@ local M = {}
 
 local nvim = vim.api
 local annot = require("explore_with_ai.core.annot")
+local args = require("explore_with_ai.core.args")
 local errors = require("explore_with_ai.errors")
 local nav = require("explore_with_ai.core.nav")
 local scope = require("explore_with_ai.core.scope")
@@ -911,7 +912,7 @@ local function definition(row, col, symbol, deadline)
   return items[1]
 end
 
-local function load_body(dest)
+local function load_body(dest, row, col)
   local buf = prepare(dest.path, dest.line)
   if not buf then
     buf = vim.fn.bufadd(dest.path)
@@ -939,6 +940,7 @@ local function load_body(dest)
     file = filename(buf),
     line = dest.line,
     col = dest.col,
+    args = args.describe(row.buf, row.lnum, col, buf, dest.line, dest.col),
     start = first,
     total = nvim.nvim_buf_line_count(buf),
     count = last - first + 1,
@@ -1098,7 +1100,7 @@ function M.expand(params, deadline)
     local dest = definition(row, col, params.symbol, deadline)
     check_target(v, row, initial_view)
     local lines
-    exp, lines = load_body(dest)
+    exp, lines = load_body(dest, row, col)
     check_target(v, row, initial_view)
     check_deadline(deadline)
     exp.symbol = params.symbol
@@ -1155,7 +1157,7 @@ function M.expand(params, deadline)
               if has_ancestor_def(v, call_row.path, dest.path, dest.line) then
                 return nil
               end
-              local loaded_exp, loaded_lines = load_body(dest)
+              local loaded_exp, loaded_lines = load_body(dest, call_row, call.col)
               check_target(v, call_row, initial_view)
               check_deadline(deadline)
               return loaded_exp, loaded_lines
