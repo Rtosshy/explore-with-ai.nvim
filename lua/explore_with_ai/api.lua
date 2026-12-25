@@ -1,0 +1,357 @@
+---@class explore_with_ai.api
+local M = {}
+
+local nvim = vim.api
+local errors = require("explore_with_ai.errors")
+local nav = require("explore_with_ai.core.nav")
+local state = require("explore_with_ai.state")
+
+local function optional(value)
+  if value ~= vim.NIL then
+    return value
+  end
+  return nil
+end
+
+local function invalid(arg, reason)
+  errors.raise("INVALID_ARGS", arg .. ": " .. reason, { arg = arg })
+end
+
+local function integer(arg, value, max)
+  if type(value) ~= "number" or value % 1 ~= 0 or value < 1 then
+    invalid(arg, "expected a positive integer, got " .. tostring(value))
+  end
+  if max and value > max then
+    invalid(arg, ("expected a line between 1 and %d, got %s"):format(max, value))
+  end
+  return value
+end
+
+local function bounds(prefix, params, total, default_end)
+  local first = integer(prefix .. "start", params.start, total)
+  local last = optional(params["end"])
+  if default_end and last == nil then
+    last = first
+  end
+  integer(prefix .. "end", last, total)
+  if last < first then
+    invalid(prefix .. "end", "must be at least " .. first)
+  end
+  return first, last
+end
+
+-- Commit the choice only after the operation succeeds.
+local function target()
+  if state.win and nvim.nvim_win_is_valid(state.win) then
+    return state.win
+  end
+  local current = nvim.nvim_get_current_win()
+  if nvim.nvim_win_get_config(current).relative == "" then
+    return current
+  end
+  for _, win in ipairs(nvim.nvim_tabpage_list_wins(0)) do
+    if nvim.nvim_win_get_config(win).relative == "" then
+      return win
+    end
+  end
+  return current
+end
+
+local function cwd()
+  return vim.fn.getcwd(-1, -1)
+end
+
+local function absolute(file)
+  if type(file) ~= "string" or file == "" or file:find("%z") then
+    invalid("file", "expected a non-empty path")
+  end
+  if not vim.startswith(file, "/") and not vim.startswith(file, "~/") and file ~= "~" then
+    file = vim.fs.joinpath(cwd(), file)
+  end
+  return vim.fs.normalize(file, { expand_env = false })
+end
+
+local function display(path)
+  if path == "" then
+    return ""
+  end
+  local prefix = cwd()
+  if not vim.endswith(prefix, "/") then
+    prefix = prefix .. "/"
+  end
+  if vim.startswith(path, prefix) then
+    local relative = path:sub(#prefix + 1)
+    if vim.startswith(relative, "~/") or relative == "~" then
+      return "./" .. relative
+    end
+    return relative
+  end
+  return path
+end
+
+local function filename(buf)
+  return display(nvim.nvim_buf_get_name(buf))
+end
+
+local function position(win)
+  local buf = nvim.nvim_win_get_buf(win)
+  local cursor = nvim.nvim_win_get_cursor(win)
+  return {
+    file = filename(buf),
+    line = cursor[1],
+    col = cursor[2] + 1,
+    symbol = nav.enclosing_function(buf, cursor[1], cursor[2]),
+  }
+end
+
+local function current_focus()
+  local current = state.current
+  if not current or not nvim.nvim_buf_is_loaded(current.buf) then
+    state.current = nil
+    return nil
+  end
+  local ranges = {}
+  for i, range in ipairs(current.ranges) do
+    ranges[i] = { start = range.start, ["end"] = range["end"] }
+  end
+  return { file = filename(current.buf), ranges = ranges }
+end
+
+---@param params table
+---@return table
+function M.get_location(params)
+  local win = target()
+  local result = position(win)
+  result.word = nvim.nvim_win_call(win, function()
+    -- expand() raises E348 on an empty line.
+    local ok, word = pcall(vim.fn.expand, "<cword>")
+    if ok and word ~= "" then
+      return word
+    end
+  end)
+  result.focus = current_focus()
+  result.annotations = 0
+  result.depth = 0
+  state.win = win
+  return result
+end
+
+local function check_file(path)
+  local stat = vim.uv.fs_stat(path)
+  if not stat or stat.type ~= "file" or vim.fn.filereadable(path) == 0 then
+    errors.raise("FILE_NOT_FOUND", "Cannot read " .. path, { file = display(path) })
+  end
+end
+
+-- bufnr() matches names as patterns, so it can return another file.
+local function loaded_buffer(path)
+  local bufs = vim.tbl_filter(nvim.nvim_buf_is_loaded, nvim.nvim_list_bufs())
+  for _, buf in ipairs(bufs) do
+    if nvim.nvim_buf_get_name(buf) == path then
+      return buf
+    end
+  end
+  local resolved = vim.fn.resolve(path)
+  for _, buf in ipairs(bufs) do
+    local name = nvim.nvim_buf_get_name(buf)
+    if name ~= "" and vim.fn.resolve(name) == resolved then
+      return buf
+    end
+  end
+  return nil
+end
+
+local function read_source(win, file)
+  if file == nil then
+    return nvim.nvim_win_get_buf(win)
+  end
+  local path = absolute(file)
+  local buf = loaded_buffer(path)
+  if buf then
+    return buf
+  end
+  check_file(path)
+  local lines = vim.fn.readfile(path)
+  -- An empty buffer still has one addressable line.
+  if #lines == 0 then
+    lines[1] = ""
+  end
+  return nil, lines, path
+end
+
+---@param params table
+---@return table
+function M.read_range(params)
+  local first, last = bounds("", params)
+  local win = target()
+  local buf, lines, path = read_source(win, optional(params.file))
+  local total = buf and nvim.nvim_buf_line_count(buf) or #lines
+  integer("start", first, total)
+  last = math.min(last, total)
+  local finish = math.min(last, first + 499)
+  local result = {
+    file = buf and filename(buf) or display(path),
+    start = first,
+    ["end"] = finish,
+    total = total,
+    lines = buf and nvim.nvim_buf_get_lines(buf, first - 1, finish, true)
+      or vim.list_slice(lines, first, finish),
+    next = finish < last and finish + 1 or nil,
+  }
+  state.win = win
+  return result
+end
+
+local function validate_range(range, i, total)
+  local arg = ("ranges[%d]"):format(i)
+  if type(range) ~= "table" then
+    invalid(arg, "expected a range")
+  end
+  local first, last = bounds(arg .. ".", range, total, true)
+  local symbol = optional(range.symbol)
+  local occurrence = optional(range.occurrence)
+  if symbol ~= nil and (type(symbol) ~= "string" or symbol == "" or symbol:find("[\r\n]")) then
+    invalid(arg .. ".symbol", "expected a non-empty single-line string")
+  end
+  if occurrence ~= nil then
+    integer(arg .. ".occurrence", occurrence)
+    if not symbol then
+      invalid(arg .. ".occurrence", "requires a symbol")
+    end
+  end
+  return { start = first, ["end"] = last, symbol = symbol, occurrence = occurrence }
+end
+
+local function apply(win, ranges)
+  local result, miss = require("explore_with_ai.core.focus").apply(win, ranges)
+  if not result then
+    errors.raise("SYMBOL_NOT_FOUND", "Symbol not found: " .. miss.symbol, miss)
+  end
+  local buf = nvim.nvim_win_get_buf(win)
+  state.current = { buf = buf, ranges = result.ranges }
+  state.win = win
+  return { file = filename(buf), ranges = result.ranges }
+end
+
+---@param params table
+---@return table
+function M.focus(params)
+  if type(params.ranges) ~= "table" or not vim.islist(params.ranges) or #params.ranges == 0 then
+    invalid("ranges", "expected a non-empty list")
+  end
+  local win = target()
+  local total = nvim.nvim_buf_line_count(nvim.nvim_win_get_buf(win))
+  local ranges = {}
+  for i, range in ipairs(params.ranges) do
+    ranges[i] = validate_range(range, i, total)
+  end
+  return apply(win, ranges)
+end
+
+local function clear(win)
+  require("explore_with_ai.core.focus").clear()
+  state.current = nil
+  state.win = win
+  vim.cmd.redraw()
+end
+
+---@param params table
+---@return table
+function M.clear_focus(params)
+  clear(target())
+  return vim.empty_dict()
+end
+
+-- Neovim asks what to do when a loaded file changed on disk, which would block
+-- the RPC. A FileChangedShell handler that chooses nothing keeps the buffer.
+-- With 'autoread', an unmodified buffer is reloaded without that event.
+local function settle_disk_change(buf)
+  local id = nvim.nvim_create_autocmd("FileChangedShell", {
+    buffer = buf,
+    callback = function()
+      vim.v.fcs_choice = ""
+    end,
+  })
+  -- An error from a user's autocmd does not matter here: the buffer stays usable.
+  pcall(vim.cmd, "silent checktime " .. buf)
+  nvim.nvim_del_autocmd(id)
+end
+
+local function load_buffer(path)
+  check_file(path)
+  local buf = vim.fn.bufadd(path)
+  if nvim.nvim_buf_is_loaded(buf) then
+    settle_disk_change(buf)
+    return buf
+  end
+  local ok, err = pcall(vim.cmd, "silent call bufload(" .. buf .. ")")
+  -- A user's autocmd can raise after the file was read, so judge by the outcome.
+  if not nvim.nvim_buf_is_loaded(buf) then
+    errors.raise(
+      "FILE_NOT_FOUND",
+      "Cannot load " .. path .. ": " .. tostring(err),
+      { file = display(path) }
+    )
+  end
+  -- bufload() does not ask about a leftover swap file: it loads the file and
+  -- reports E325. Editing it could lose the changes kept in the swap file.
+  if not ok and tostring(err):find("E325:", 1, true) then
+    vim.bo[buf].readonly = true
+  end
+  return buf
+end
+
+local function show_buffer(buf)
+  local old = nvim.nvim_get_current_buf()
+  if old == buf then
+    vim.cmd("normal! m'")
+    return
+  end
+
+  -- :hide alone cannot override a destructive 'bufhidden' policy.
+  local hidden = vim.bo[old].bufhidden
+  local protect = hidden ~= "" and hidden ~= "hide"
+  if protect then
+    vim.bo[old].bufhidden = "hide"
+  end
+  -- :buffer records the jump. :hide preserves edits even with 'nohidden'.
+  local ok, err = pcall(vim.cmd, "silent hide buffer " .. buf)
+  if protect and nvim.nvim_buf_is_valid(old) then
+    vim.bo[old].bufhidden = hidden
+  end
+  -- A user's autocmd can raise after the buffer is shown.
+  if not ok and nvim.nvim_get_current_buf() ~= buf then
+    error(err)
+  end
+end
+
+---@param params table
+---@return table
+function M.open(params)
+  local path = absolute(params.file)
+  local line = optional(params.line)
+  if line ~= nil then
+    integer("line", line)
+  end
+  local win = target()
+  local buf = load_buffer(path)
+  if line then
+    integer("line", line, nvim.nvim_buf_line_count(buf))
+  end
+  nvim.nvim_win_call(win, function()
+    show_buffer(buf)
+  end)
+  vim.bo[buf].buflisted = true
+  if line then
+    -- Focus first: moving the cursor would scroll the line to the window's edge,
+    -- and the focus leaves a visible line where it is.
+    apply(win, { { start = line } })
+    local text = nvim.nvim_buf_get_lines(buf, line - 1, line, true)[1]
+    nvim.nvim_win_set_cursor(win, { line, (text:find("%S") or 1) - 1 })
+  else
+    clear(win)
+  end
+  return position(win)
+end
+
+return M

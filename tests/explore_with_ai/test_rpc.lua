@@ -40,4 +40,57 @@ T["non-table params return an error instead of reaching the method"] = function(
   eq(res.error.message, "params must be a table, got string")
 end
 
+local function invalid(method, params, arg)
+  local response = child.lua_get(('rpc.dispatch("%s", %s)'):format(method, params))
+  eq(response.ok, false)
+  eq(response.error.code, "INVALID_ARGS")
+  eq(response.error.data.arg, arg)
+  eq(response.error.message:find(arg, 1, true), 1)
+end
+
+for _, case in ipairs({
+  { "open", "{}", "file" },
+  { "open", '{file=""}', "file" },
+  { "open", '{file="AGENTS.md", line=1.5}', "line" },
+  { "open", '{file="AGENTS.md", line=0}', "line" },
+  { "read_range", '{start=1, ["end"]=2, file=false}', "file" },
+  { "read_range", '{start=vim.NIL, ["end"]=1}', "start" },
+  { "read_range", "{start=1}", "end" },
+  { "read_range", '{start=2, ["end"]=1}', "end" },
+  { "read_range", '{start=2, ["end"]=3}', "start" },
+  { "focus", "{ranges=vim.NIL}", "ranges" },
+  { "focus", "{ranges={}}", "ranges" },
+  { "focus", "{ranges={start=1}}", "ranges" },
+  { "focus", "{ranges={vim.NIL}}", "ranges[1]" },
+  { "focus", "{ranges={{start=1},{start=2}}}", "ranges[2].start" },
+  { "focus", "{ranges={{start=false}}}", "ranges[1].start" },
+  { "focus", "{ranges={{start=0}}}", "ranges[1].start" },
+  { "focus", '{ranges={{start=1,["end"]=2}}}', "ranges[1].end" },
+  { "focus", '{ranges={{start=1,["end"]=false}}}', "ranges[1].end" },
+  { "focus", '{ranges={{start=1,symbol=""}}}', "ranges[1].symbol" },
+  { "focus", '{ranges={{start=1,symbol="a\\nb"}}}', "ranges[1].symbol" },
+  { "focus", '{ranges={{start=1,symbol="a\\rb"}}}', "ranges[1].symbol" },
+  { "focus", "{ranges={{start=1,symbol=1}}}", "ranges[1].symbol" },
+  { "focus", "{ranges={{start=1,occurrence=1}}}", "ranges[1].occurrence" },
+  { "focus", '{ranges={{start=1,symbol="a",occurrence=0}}}', "ranges[1].occurrence" },
+  { "focus", '{ranges={{start=1,symbol="a",occurrence=1.5}}}', "ranges[1].occurrence" },
+}) do
+  T[case[1] .. " rejects " .. case[2]] = function()
+    invalid(case[1], case[2], case[3])
+  end
+end
+
+T["focus rejects a reversed range"] = function()
+  child.lua([[vim.api.nvim_buf_set_lines(0, 0, -1, false, {"a", "b"})]])
+  invalid("focus", '{ranges={{start=2,["end"]=1}}}', "ranges[1].end")
+end
+
+T["clear_focus encodes its result as an empty map"] = function()
+  eq(child.lua_get([[vim.mpack.encode(rpc.dispatch("clear_focus").result):byte()]]), 0x80)
+end
+
+T["get_location is available without setup"] = function()
+  eq(child.lua_get([[rpc.dispatch("get_location", vim.NIL).result.line]]), 1)
+end
+
 return T
