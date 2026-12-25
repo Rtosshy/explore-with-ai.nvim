@@ -20,25 +20,19 @@ local MIN_TEXT_WIDTH = 20
 ---@alias explore_with_ai.core.annot.Position "above"|"below"
 
 ---@class explore_with_ai.core.annot.Item
+---@field id integer
 ---@field extmark_id integer from track()
 ---@field text string
 ---@field position explore_with_ai.core.annot.Position
 
---- The public groups are defaults, so a user's own definition survives a
---- background change. The Auto group carries the computed colour.
+local BODY = "ExploreWithAiAnnotation"
+local BORDER = "ExploreWithAiAnnotationBorder"
+local TITLE = "ExploreWithAiAnnotationTitle"
+
 function M.define_highlights()
-  local light = vim.o.background == "light"
-  vim.api.nvim_set_hl(0, "ExploreWithAiAnnotationAuto", {
-    fg = light and "#3f6e1f" or "#98bb6c",
-    italic = true,
-    ctermfg = light and 22 or 107,
-    cterm = { italic = true },
-  })
-  vim.api.nvim_set_hl(
-    0,
-    "ExploreWithAiAnnotation",
-    { default = true, link = "ExploreWithAiAnnotationAuto" }
-  )
+  vim.api.nvim_set_hl(0, BODY, { default = true, link = "NormalFloat" })
+  vim.api.nvim_set_hl(0, BORDER, { default = true, link = "FloatBorder" })
+  vim.api.nvim_set_hl(0, TITLE, { default = true, link = "FloatTitle" })
   vim.api.nvim_set_hl(0, "ExploreWithAiAnnotationSign", { default = true, link = "DiagnosticInfo" })
 end
 
@@ -74,22 +68,132 @@ function M.line(buf, extmark_id)
   return math.min(pos[1] + 1, vim.api.nvim_buf_line_count(buf))
 end
 
---- The virtual lines of one annotation.
+local borders = {
+  rounded = { "╭", "─", "╮", "│", "╯", "─", "╰", "│" },
+  single = { "┌", "─", "┐", "│", "┘", "─", "└", "│" },
+  double = { "╔", "═", "╗", "║", "╝", "═", "╚", "║" },
+  bold = { "┏", "━", "┓", "┃", "┛", "━", "┗", "┃" },
+  solid = { " ", " ", " ", " ", " ", " ", " ", " " },
+}
+
+local function background(name)
+  return vim.api.nvim_get_hl(0, { name = name, link = false }).bg
+end
+
+--- Also used on every redraw. Only invisible borders need a colour check.
 ---@package
+---@param option string
+---@return string
+function M._border(option)
+  if option == "" or option == "none" or option == "shadow" or option == "solid" then
+    local bg = background(BODY)
+    if not bg or bg == background("Normal") then
+      return "rounded"
+    end
+    return option == "solid" and "solid" or "none"
+  end
+  return option
+end
+
+---@package
+---@param style string
+---@return string[]?
+function M._border_chars(style)
+  if style == "none" then
+    return {}
+  end
+  local chars = borders[style] or vim.split(style, ",", { plain = true })
+  if #chars ~= 8 then
+    return nil
+  end
+  for _, char in ipairs(chars) do
+    if vim.fn.strdisplaywidth(char) ~= 1 then
+      return nil
+    end
+  end
+  return chars
+end
+
+local function fit_indent(indent, room)
+  return math.max(0, math.min(indent, room - MIN_TEXT_WIDTH))
+end
+
+local function signed_lines(text, width, indent)
+  local room = width - vim.fn.strdisplaywidth(SIGN)
+  indent = fit_indent(indent, room)
+  local rows = {}
+  for i, row in ipairs(layout.wrap(text, room - indent)) do
+    -- At the very edge even a single wide character may not fit beside the sign.
+    local size = vim.fn.strdisplaywidth(row)
+    rows[i] = {
+      { (" "):rep(indent) },
+      { size <= room and SIGN or "", "ExploreWithAiAnnotationSign" },
+      { size <= width and row or "", BODY },
+    }
+  end
+  return rows
+end
+
+local function padded(text, width)
+  return " " .. text .. (" "):rep(width - vim.fn.strdisplaywidth(text) + 1)
+end
+
+--- The virtual lines of one annotation. An empty border has no edges.
+---@package
+---@param id integer
 ---@param text string
 ---@param width integer screen cells of the window's text area
 ---@param indent integer screen cells of the annotated line's indent
----@return string[][][] virt_lines
-function M._virt_lines(text, width, indent)
-  local room = width - vim.fn.strdisplaywidth(SIGN)
-  indent = math.max(0, math.min(indent, room - MIN_TEXT_WIDTH))
+---@param border? string[] clockwise from top left, nil for unusable characters
+---@return (string|string[])[][][] virt_lines
+function M._virt_lines(id, text, width, indent, border)
+  local framed = border and #border > 0
+  local room = width - (framed and 4 or 2)
+  if not border or room < MIN_TEXT_WIDTH then
+    return signed_lines(text, width, indent)
+  end
+
+  indent = fit_indent(indent, room)
+  local margin = { (" "):rep(indent) }
+  local lines = layout.wrap(text, math.min(80, room - indent))
+  local title = "AI " .. id
+  if framed then
+    title = " " .. title .. " "
+  end
+  local size = vim.fn.strdisplaywidth(title)
+  local longest = size
+  for _, line in ipairs(lines) do
+    longest = math.max(longest, vim.fn.strdisplaywidth(line))
+  end
+
+  if longest > room - indent then
+    return signed_lines(text, width, indent)
+  end
+
+  -- Keep the box background when the border or title only sets a foreground.
+  local border_hl = { BODY, BORDER }
+  local title_hl = { BODY, TITLE }
   local rows = {}
-  for i, row in ipairs(layout.wrap(text, room - indent)) do
-    rows[i] = {
-      { (" "):rep(indent) },
-      { SIGN, "ExploreWithAiAnnotationSign" },
-      { row, "ExploreWithAiAnnotation" },
+  if framed then
+    rows[1] = {
+      margin,
+      { border[1] .. border[2], border_hl },
+      { title, title_hl },
+      { border[2]:rep(longest - size + 1) .. border[3], border_hl },
     }
+  else
+    rows[1] =
+      { margin, { " ", BODY }, { title, title_hl }, { (" "):rep(longest - size + 1), BODY } }
+  end
+  for _, line in ipairs(lines) do
+    local body = { padded(line, longest), BODY }
+    rows[#rows + 1] = framed
+        and { margin, { border[8], border_hl }, body, { border[4], border_hl } }
+      or { margin, body }
+  end
+  if framed then
+    rows[#rows + 1] =
+      { margin, { border[7] .. border[6]:rep(longest + 2) .. border[5], border_hl } }
   end
   return rows
 end
@@ -149,6 +253,9 @@ end
 ---@field tick? integer
 ---@field width? integer nil when no window showed the buffer
 ---@field tabs? string the options that decide how wide a tab in the indent is
+---@field winborder? string
+---@field style? string
+---@field ambiwidth? string
 ---@field above_first? integer virtual lines above line 1
 
 ---@param buf integer
@@ -157,8 +264,7 @@ local function tab_options(buf)
   return vim.bo[buf].tabstop .. ":" .. vim.bo[buf].vartabstop
 end
 
---- Whether a buffer has to be drawn again: its text changed, or the room for
---- text did, which also happens when a sign or number column appears.
+--- Check the text, available space and border without laying out the annotations.
 ---@param buf integer
 ---@param drawn explore_with_ai.core.annot.Drawn
 ---@param preferred? integer as for draw()
@@ -170,6 +276,9 @@ function M.is_stale(buf, drawn, preferred)
       width ~= drawn.width
       or vim.api.nvim_buf_get_changedtick(buf) ~= drawn.tick
       or tab_options(buf) ~= drawn.tabs
+      or vim.o.winborder ~= drawn.winborder
+      or vim.o.ambiwidth ~= drawn.ambiwidth
+      or M._border(drawn.winborder) ~= drawn.style
     )
 end
 
@@ -188,6 +297,8 @@ function M.draw(buf, items, preferred, previous)
 
   -- Neovim does not keep the order of several virt_lines extmarks on one line,
   -- so one extmark per line and position holds all of them.
+  local style = M._border(vim.o.winborder)
+  local border = M._border_chars(style)
   local groups = {}
   for _, item in ipairs(items) do
     local line = M.line(buf, item.extmark_id)
@@ -197,7 +308,7 @@ function M.draw(buf, items, preferred, previous)
       local indent = vim.api.nvim_win_call(win, function()
         return vim.fn.indent(line)
       end)
-      vim.list_extend(groups[key].rows, M._virt_lines(item.text, width, indent))
+      vim.list_extend(groups[key].rows, M._virt_lines(item.id, item.text, width, indent, border))
     end
   end
   for _, group in pairs(groups) do
@@ -217,6 +328,9 @@ function M.draw(buf, items, preferred, previous)
     tick = vim.api.nvim_buf_get_changedtick(buf),
     width = width,
     tabs = tab_options(buf),
+    winborder = vim.o.winborder,
+    style = style,
+    ambiwidth = vim.o.ambiwidth,
     above_first = above_first,
   }
 end

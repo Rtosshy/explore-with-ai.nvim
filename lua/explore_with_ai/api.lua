@@ -773,8 +773,13 @@ function M.annotate(params)
   annotation_ids() -- before new marks can take the IDs of lost ones
   local id = state.next_annotation
   state.next_annotation = id + 1
-  state.annotations[id] =
-    { buf = buf, extmark_id = annot.track(buf, line), text = text, position = above_or_below }
+  state.annotations[id] = {
+    id = id,
+    buf = buf,
+    extmark_id = annot.track(buf, line),
+    text = text,
+    position = above_or_below,
+  }
   state.win = win
   annot.open_folds(win, line)
   annot.define_highlights() -- setup() may not have run

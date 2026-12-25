@@ -98,7 +98,9 @@ require("explore_with_ai").setup({
 })
 ```
 
-To change the colors, set the highlight groups `ExploreWithAiFocusLine`, `ExploreWithAiFocusWord`, `ExploreWithAiAnnotation`, `ExploreWithAiAnnotationSign`, and `ExploreWithAiExp1` to `ExploreWithAiExp5`.
+Annotations follow the colorscheme's float colors and `'winborder'`.
+
+To change the colors, set the highlight groups `ExploreWithAiFocusLine`, `ExploreWithAiFocusWord`, `ExploreWithAiAnnotation`, `ExploreWithAiAnnotationBorder`, `ExploreWithAiAnnotationTitle`, `ExploreWithAiAnnotationSign`, and `ExploreWithAiExp1` to `ExploreWithAiExp5`.
 
 ## Troubleshooting
 

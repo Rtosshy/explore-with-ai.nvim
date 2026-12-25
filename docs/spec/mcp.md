@@ -104,6 +104,7 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 - 基本の流れ：`nvim_where` で現在地を確認 → `nvim_focus` で説明する場所を示す → `nvim_annotate` で解説を付ける → `nvim_step_in` か `nvim_expand` で先へ進む。
 - **`nvim_step_in` と `nvim_expand` の使い分け**：呼び出し先を **単独でじっくり読む** なら `step_in`。**呼び出し元の流れの中で読む** なら `expand`。
 - 解説は短く。1 つの解説は 3〜5 行程度にし、長くなるなら場所を分けて複数付ける。
+- 解説の見出しには `AI <id>` と表示され、ユーザーはその番号で解説を指すことがある。
 - ユーザーが解説を隠しているあいだは、解説を見るように頼まない（`nvim_annotate`・`nvim_annotation_update`・`nvim_annotation_list` の結果で分かる）。
 - ユーザーが自分でカーソルを動かすことがある。迷ったら `nvim_where` で確認する。
 
