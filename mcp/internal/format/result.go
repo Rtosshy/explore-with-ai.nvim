@@ -92,26 +92,32 @@ func focusSummary(result map[string]any) string {
 }
 
 // Read renders the result of read_range.
-func Read(_, result map[string]any) string {
+func Read(args, result map[string]any) string {
 	return fmt.Sprintf("%s:%s of %d\n%s", filename(result["file"]), lineRange(result),
-		integer(result["total"]), codeExcerpt(result))
+		integer(result["total"]), codeExcerpt(result, integer(args["end"])))
 }
 
-func codeExcerpt(result map[string]any) string {
+func codeExcerpt(result map[string]any, end int) string {
 	var lines []string
 	for _, line := range list(result["lines"]) {
 		lines = append(lines, str(line))
 	}
 	text := Code(integer(result["start"]), lines)
 	if next := integer(result["next"]); next > 0 {
-		text += fmt.Sprintf("\ncut here: call nvim_read with start = %d for the rest", next)
+		if end < next {
+			end = next + 499
+		}
+		if total := integer(result["total"]); total >= next {
+			end = min(end, total)
+		}
+		text += fmt.Sprintf("\ncut here: call nvim_read with start = %d and end = %d", next, min(end, next+499))
 	}
 	return text
 }
 
 // StepIn shows the destination and the definition around it.
 func StepIn(_, result map[string]any) string {
-	return fmt.Sprintf("→ %s, depth %d\n%s", position(result), integer(result["depth"]), codeExcerpt(result))
+	return fmt.Sprintf("→ %s, depth %d\n%s", position(result), integer(result["depth"]), codeExcerpt(result, 0))
 }
 
 // StepOut shows the restored location and focus.

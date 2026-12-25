@@ -52,13 +52,15 @@ var tools = []tool{
 		name:  "nvim_open",
 		title: "Open a file",
 		description: "Show a file in the reading window. With a line, move the cursor there and highlight it instead of the previous highlight. " +
-			"Without a line, the previous highlight is removed.",
+			"With a symbol, place the cursor on the first matching definition or word and highlight its line. " +
+			"Search only the specified line, or the whole file if line is omitted. With neither argument, clear the highlight.",
 		method: "open",
 		schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"file": {"type": "string", "minLength": 1, "description": "Absolute, or relative to Neovim's working directory."},
-				"line": {"type": "integer", "minimum": 1, "description": "Line to show, 1-based."}
+				"line": {"type": "integer", "minimum": 1, "description": "Line to show, 1-based."},
+				"symbol": {"type": "string", "minLength": 1, "description": "Definition or word to put the cursor on."}
 			},
 			"required": ["file"],
 			"additionalProperties": false

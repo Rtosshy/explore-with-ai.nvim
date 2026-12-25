@@ -50,7 +50,9 @@ func Error(code, message string) string {
 		return text + "\nhint: correct the argument named in the message and retry"
 	case "AMBIGUOUS":
 		return text + "\nhint: choose one candidate and use nvim_open with its file and line"
-	case "NO_LSP", "NO_DEFINITION":
+	case "NO_LSP":
+		return text + "\nhint: the language server may still be starting. Retry shortly. If it remains unavailable, use nvim_read and nvim_open to navigate manually"
+	case "NO_DEFINITION":
 		return text + "\nhint: use nvim_read to inspect the code and nvim_open to navigate manually"
 	case "LSP_TIMEOUT":
 		return text + "\nhint: the language server may still be starting. Try again shortly."

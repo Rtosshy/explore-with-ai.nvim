@@ -68,6 +68,7 @@ func TestError(t *testing.T) {
 		{"INVALID_ARGS", "start must be positive", "correct the argument named in the message and retry"},
 		{"FILE_NOT_FOUND", "missing main.go", ""},
 		{"SYMBOL_NOT_FOUND", "missing Println", "use nvim_read to check the symbol and line range"},
+		{"NO_LSP", "no client", "the language server may still be starting. Retry shortly. If it remains unavailable, use nvim_read and nvim_open to navigate manually"},
 		{"INTERNAL", "unexpected %s", ""},
 	} {
 		t.Run(tt.code, func(t *testing.T) {

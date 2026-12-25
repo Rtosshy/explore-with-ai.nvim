@@ -67,9 +67,10 @@ end
 
 ---@param frame explore_with_ai.core.stack.Frame
 ---@param buf integer
+---@param win integer
 ---@return table view
 ---@return explore_with_ai.core.focus.AppliedRange[] ranges
-function M.restore(frame, buf)
+function M.restore(frame, buf, win)
   local total = vim.api.nvim_buf_line_count(buf)
   local function resolve(id)
     local saved = frame.positions[id]
@@ -90,7 +91,8 @@ function M.restore(frame, buf)
   local view = frame.view
   view.lnum, view.col = resolve(frame.mark)
   view.topline = resolve(frame.topline)
-  view.curswant, view.coladd = view.col, 0
+  view.coladd = 0
+  view.curswant = math.max(0, vim.fn.virtcol({ view.lnum, view.col + 1 }, true, win)[1] - 1)
   local ranges = {}
   for _, range in ipairs(frame.focus) do
     local words = {}

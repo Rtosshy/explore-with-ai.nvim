@@ -13,6 +13,30 @@ local functions = {
   generator_function_declaration = true,
 }
 
+local declarations = {
+  class_definition = true,
+  struct_item = true,
+  enum_item = true,
+  trait_item = true,
+  impl_item = true,
+}
+
+local function function_name(node)
+  local name = node:field("name")[1]
+  if name or node:type() ~= "function_definition" then
+    return name
+  end
+  -- C and C++ wrap the name in function and pointer declarators.
+  local decl = node:field("declarator")[1]
+  while decl do
+    local inner = decl:field("declarator")[1] or decl:field("name")[1]
+    if not inner then
+      return decl
+    end
+    decl = inner
+  end
+end
+
 local function enclosing(buf, line, col)
   local ok, parser = pcall(vim.treesitter.get_parser, buf)
   if not ok or not parser then
@@ -27,12 +51,21 @@ local function enclosing(buf, line, col)
   local node = tree:root():named_descendant_for_range(line - 1, col, line - 1, col)
   while node do
     if functions[node:type()] then
-      local name = node:field("name")[1]
+      local name = function_name(node)
       if name then
         return node, name
       end
     end
     local parent = node:parent()
+    if declarations[node:type()] then
+      return node
+    end
+    if node:type() == "variable_declarator" then
+      local value = node:field("value")[1]
+      if value and value:type() == "arrow_function" then
+        return parent, node:field("name")[1]
+      end
+    end
     if parent and not parent:parent() and node:type():match("_declaration$") then
       return node
     end
@@ -84,16 +117,23 @@ end
 ---@return integer found
 function M.find_symbol(source, ranges, symbol, occurrence)
   local focus = require("explore_with_ai.core.focus")
-  local found = 0
-  for _, range in ipairs(ranges) do
+  local found, seen = 0, {}
+  for index, range in ipairs(ranges) do
     local first, last = range.start, range["end"] or range.start
     local lines = type(source) == "number"
         and vim.api.nvim_buf_get_lines(source, first - 1, last, false)
       or vim.list_slice(source, first, last)
-    local matches, count = focus.find_symbol(lines, first, symbol, occurrence - found)
-    found = found + count
-    if matches then
-      return matches[1], found
+    local matches = focus.find_symbol(lines, first, symbol)
+    for _, match in ipairs(matches or {}) do
+      local row = match[1]
+      -- Count all matches on a line only in the first range that covers it.
+      if not seen[row] or seen[row] == index then
+        seen[row] = index
+        found = found + 1
+        if found == occurrence then
+          return match, found
+        end
+      end
     end
   end
   return nil, found
@@ -154,10 +194,10 @@ end
 ---@field line integer
 ---@field col integer
 
-local function locations(result, encoding)
-  local items, texts, grouped, seen = {}, {}, {}, {}
+local function locations(result)
+  local items, seen = {}, {}
   if not result or result == vim.NIL then
-    return items, texts
+    return items
   end
   for _, loc in ipairs(result.uri and { result } or result) do
     local uri = loc.uri or loc.targetUri
@@ -170,10 +210,17 @@ local function locations(result, encoding)
         seen[key] = true
         local item = { path = path, line = line, col = start.character }
         items[#items + 1] = item
-        grouped[path] = grouped[path] or {}
-        table.insert(grouped[path], item)
       end
     end
+  end
+  return items
+end
+
+local function read_locations(items, encoding)
+  local grouped, texts = {}, {}
+  for _, item in ipairs(items) do
+    grouped[item.path] = grouped[item.path] or {}
+    table.insert(grouped[item.path], item)
   end
   -- Convert columns one file at a time without opening buffers or retaining whole files.
   for path, group in pairs(grouped) do
@@ -188,7 +235,7 @@ local function locations(result, encoding)
       texts[item] = text
     end
   end
-  return items, texts
+  return texts
 end
 
 ---@param buf integer
@@ -198,17 +245,34 @@ end
 ---@return explore_with_ai.core.nav.Location[]
 ---@return table<explore_with_ai.core.nav.Location, string> texts
 function M.definition(buf, line, col, timeout_ms)
-  return locations(request(buf, line, col, "textDocument/definition", timeout_ms))
+  local result, encoding = request(buf, line, col, "textDocument/definition", timeout_ms)
+  local items = locations(result)
+  return items, read_locations(items, encoding)
 end
 
 ---@param buf integer
 ---@param line integer
 ---@param col integer
 ---@param timeout_ms integer
+---@param display? fun(path: string): string
 ---@return explore_with_ai.core.nav.Location[]
 ---@return table<explore_with_ai.core.nav.Location, string> texts
-function M.references(buf, line, col, timeout_ms)
-  return locations(request(buf, line, col, "textDocument/references", timeout_ms))
+---@return integer total
+function M.references(buf, line, col, timeout_ms, display)
+  local result, encoding = request(buf, line, col, "textDocument/references", timeout_ms)
+  local items = locations(result)
+  local names = {}
+  for _, item in ipairs(items) do
+    names[item.path] = names[item.path] or (display and display(item.path) or item.path)
+  end
+  table.sort(items, function(a, b)
+    if names[a.path] == names[b.path] then
+      return a.line < b.line
+    end
+    return names[a.path] < names[b.path]
+  end)
+  local kept = vim.list_slice(items, 1, 100)
+  return kept, read_locations(kept, encoding), #items
 end
 
 return M

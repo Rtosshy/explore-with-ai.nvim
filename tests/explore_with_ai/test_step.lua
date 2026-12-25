@@ -491,4 +491,150 @@ T["reusing a reloaded caller does not overwrite the older return position"] = fu
   eq(child.lua_get("{recent.line,original.line,original.col}"), { 3, 2, 12 })
 end
 
+local changed_caller = [[
+  start()
+  api.step_in({symbol="foo"})
+  vim.fn.writefile({"rewritten on disk"}, "caller")
+  api.step_out({})
+]]
+
+T["step_out preserves unsaved edits when the caller changed on disk"] = function()
+  child.lua([[a.nvim_buf_set_lines(caller,0,1,false,{"unsaved"})]])
+  child.lua(changed_caller)
+  eq(child.lua_get("a.nvim_buf_get_lines(0,0,1,true)"), { "unsaved" })
+  eq(child.lua_get("vim.bo.modified"), true)
+  eq(child.lua_get('#a.nvim_get_autocmds({event="FileChangedShell"})'), 0)
+end
+
+T["step_out keeps the loaded caller with noautoread"] = function()
+  child.lua([[vim.o.autoread=false]])
+  child.lua(changed_caller)
+  eq(child.lua_get("a.nvim_get_current_line()"), "日本😀 foo()")
+  eq(child.lua_get("history()"), { false, 0 })
+  eq(child.lua_get('#a.nvim_get_autocmds({event="FileChangedShell"})'), 0)
+end
+
+local function failed_step(setup)
+  child.lua([[
+    start()
+    api.focus({ranges={{start=2,symbol="foo"}}})
+    a.nvim_win_set_cursor(0,{1,2})
+    function screen()
+      local snap=snapshot()
+      snap.jumps=nil
+      for _,mark in ipairs(snap.marks) do mark[1]=0 end
+      return snap
+    end
+    before=screen()
+  ]])
+  child.lua(setup)
+  child.lua([[res=step()]])
+  eq(child.lua_get("res.error.code"), "INTERNAL")
+  eq(child.lua_get("screen()"), child.lua_get("before"))
+  eq(
+    child.lua_get(
+      "a.nvim_buf_get_extmarks(caller,a.nvim_get_namespaces().explore_with_ai_stack,0,-1,{})"
+    ),
+    {}
+  )
+end
+
+T["step_in restores the caller when BufEnter redirects the jump"] = function()
+  failed_step([[
+    a.nvim_create_autocmd("BufEnter", {pattern="target.lua",once=true,callback=function()
+      vim.cmd("enew")
+    end})
+  ]])
+end
+
+T["step_in restores the view and focus if reading the definition fails"] = function()
+  failed_step([[
+    api.read_range=function()
+      pushed=#state.stack
+      error("excerpt failed",0)
+    end
+  ]])
+  eq(child.lua_get("pushed"), 1)
+  eq(child.lua_get("res.error.message"), "excerpt failed")
+end
+
+T["a rollback error does not mask the step_in failure"] = function()
+  child.lua([[
+    start()
+    api.read_range=function()
+      require("explore_with_ai.core.focus").clear=function() error("cleanup failed") end
+      error("excerpt failed",0)
+    end
+    res=step()
+  ]])
+  eq(child.lua_get("res.error.message"), "excerpt failed")
+  eq(child.lua_get("#state.stack"), 0)
+end
+
+T["a changed caller asks the AI to repeat the lookup"] = function()
+  child.lua([[
+    local nav=require("explore_with_ai.core.nav")
+    nav.definition=function()
+      a.nvim_buf_set_lines(caller,0,1,false,{"changed"})
+      return {{path=dir.."/target.lua",line=2,col=9}}
+    end
+    res=step()
+  ]])
+  eq(child.lua_get("res.error.code"), "INTERNAL")
+  eq(child.lua_get([[res.error.message:find("Call nvim_step_in again",1,true) ~= nil]]), true)
+end
+
+T["the effective LSP timeout leaves room for the RPC to finish"] = function()
+  child.lua([[
+    require("explore_with_ai").config.lsp_timeout_ms=12000
+    require("explore_with_ai.core.nav").definition=function(_,_,_,timeout)
+      effective=timeout
+      return {}
+    end
+    step()
+  ]])
+  eq(child.lua_get("effective"), 8000)
+end
+
+T["references never read files outside the first hundred locations"] = function()
+  child.lua([[
+    start()
+    answer={loc("target.lua",2),loc("many",1)}
+    for i=100,1,-1 do table.insert(answer,loc("many",i)) end
+    local nav=require("explore_with_ai.core.nav")
+    reads={}
+    nav.file_lines=function(path)
+      table.insert(reads,path)
+      return {}
+    end
+    res=api.references({symbol="foo"})
+  ]])
+  eq(child.lua_get("reads"), { child.lua_get('dir.."/many"') })
+  eq(child.lua_get("{res.total,res.references[100].line}"), { 101, 100 })
+end
+
+T["references sort by the displayed path before cutting the list"] = function()
+  child.lua([[
+    start()
+    local outside=loc("outside",1)
+    outside.uri=vim.uri_from_fname(dir.."z-outside")
+    answer={outside}
+    for i=1,100 do table.insert(answer,loc("many",i)) end
+    res=api.references({symbol="foo"})
+  ]])
+  eq(child.lua_get("res.references[1].file"), child.lua_get('dir.."z-outside"'))
+end
+
+T["vertical movement after step_out uses the display column of the call"] = function()
+  child.lua([[
+    vim.bo.tabstop=8
+    a.nvim_buf_set_lines(caller,1,3,false,{"\tfoo()","0123456789"})
+    start()
+    api.step_in({symbol="foo",line=2})
+    api.step_out({})
+    vim.cmd("normal! j")
+  ]])
+  eq(child.lua_get("a.nvim_win_get_cursor(0)"), { 3, 8 })
+end
+
 return T
