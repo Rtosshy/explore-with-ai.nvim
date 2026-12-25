@@ -168,7 +168,8 @@ var tools = []tool{
 				"symbol": {"type": "string", "minLength": 1, "description": "Name of the function to expand."},
 				"line": {"type": "integer", "minimum": 1, "description": "Original source line, 1-based. Omit to search the view, or initially the focus or enclosing function."},
 				"occurrence": {"type": "integer", "minimum": 1, "description": "Which match to expand, counting from 1. Defaults to 1."},
-				"id": {"type": "integer", "minimum": 0, "description": "Search only this expansion, excluding nested expansions. Use 0 for the original code."}
+				"id": {"type": "integer", "minimum": 0, "description": "Search only this expansion, excluding nested expansions. Use 0 for the original code."},
+				"layout": {"type": "string", "enum": ["replace", "split"], "description": "How to display the view: replace the window (default) or open a vertical split."}
 			},
 			"required": ["symbol"],
 			"additionalProperties": false
