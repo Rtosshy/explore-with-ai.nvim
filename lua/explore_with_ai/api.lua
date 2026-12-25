@@ -1000,6 +1000,42 @@ local function row_indent(row)
   end)
 end
 
+---@param value any
+---@return { start: integer, end: integer }?
+local function check_lines(value)
+  value = optional(value)
+  if value == nil then
+    return nil
+  end
+  if type(value) ~= "table" then
+    invalid("lines", "expected { start, end }, got " .. type(value))
+  end
+  local first, last = bounds("lines.", value, nil, false)
+  return { start = first, ["end"] = last }
+end
+
+--- Narrow a loaded body to `range`, clamped to the body.
+---@param exp table
+---@param lines string[]
+---@param range { start: integer, end: integer }
+---@return string[]
+local function narrow(exp, lines, range)
+  local last = exp.start + exp.count - 1
+  if range["end"] < exp.start or range.start > last then
+    invalid("lines", ("expected a range overlapping the body %d-%d"):format(exp.start, last))
+  end
+  local first = math.max(range.start, exp.start)
+  last = math.min(range["end"], last)
+  local narrowed = vim.list_slice(lines, first - exp.start + 1, last - exp.start + 1)
+  exp.start, exp.count = first, last - first + 1
+  return narrowed
+end
+
+local function fold_lines()
+  local cfg = require("explore_with_ai").config
+  return cfg.view and cfg.view.fold_lines or 0
+end
+
 local function has_ancestor_def(v, path, dest_path, dest_line)
   local target_key = scope.resolve(dest_path) .. ":" .. dest_line
   for _, anc_id in ipairs(path) do
@@ -1031,6 +1067,7 @@ function M.expand(params, deadline)
   end
   local expand_scope = check_scope(params.scope, { "project", "all" }, "project")
   local max_depth = integer("max_depth", default(params.max_depth, 3))
+  local range = check_lines(params.lines)
   if id ~= nil and id ~= 0 then
     integer("id", id)
     if not active_view().expansions[id] then
@@ -1065,7 +1102,11 @@ function M.expand(params, deadline)
     check_target(v, row, initial_view)
     check_deadline(deadline)
     exp.symbol = params.symbol
-    v, first = view.insert(v, index, col, exp, lines, row_indent(row))
+    if range then
+      lines = narrow(exp, lines, range)
+    end
+    v, first =
+      view.insert(v, index, col, exp, lines, row_indent(row), not range and fold_lines() or 0)
     changed = true
   end
 
@@ -1125,7 +1166,15 @@ function M.expand(params, deadline)
               end
             elseif res and child_lines then
               res.symbol = call.symbol
-              v = view.insert(v, call_idx, call.col, res, child_lines, row_indent(call_row))
+              v = view.insert(
+                v,
+                call_idx,
+                call.col,
+                res,
+                child_lines,
+                row_indent(call_row),
+                fold_lines()
+              )
               changed = true
               expand_children(res, depth + 1)
             end

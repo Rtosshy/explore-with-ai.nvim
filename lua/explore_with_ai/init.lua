@@ -23,8 +23,10 @@ local defaults = {
   },
   ---@class explore_with_ai.ViewConfig
   ---@field exclude_dirs? string[]
+  ---@field fold_lines? integer
   view = {
     exclude_dirs = { "vendor", "node_modules", ".git" },
+    fold_lines = 30,
   },
 }
 

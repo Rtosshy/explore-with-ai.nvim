@@ -4,6 +4,12 @@ local M = {}
 local api = vim.api
 local utf8 = require("explore_with_ai.core.text").utf8
 
+---@class explore_with_ai.core.view.Folded
+---@field buf integer
+---@field start integer
+---@field end integer
+---@field lines string[]
+
 ---@class explore_with_ai.core.view.Row
 ---@field buf integer
 ---@field lnum integer
@@ -11,6 +17,7 @@ local utf8 = require("explore_with_ai.core.text").utf8
 ---@field text string
 ---@field pad integer
 ---@field header? string
+---@field folded? explore_with_ai.core.view.Folded
 
 ---@class explore_with_ai.core.view.View
 ---@field win integer
@@ -180,7 +187,7 @@ end
 ---@return integer?
 function M.row_index(view, exp_id, lnum)
   for i, row in ipairs(view.rows) do
-    if M.id(row) == exp_id and row.lnum == lnum then
+    if not row.folded and M.id(row) == exp_id and row.lnum == lnum then
       return i
     end
   end
@@ -239,7 +246,12 @@ function M.find(rows, symbol, occurrence, line, id, ranges)
       or vim.iter(ranges):any(function(r)
         return row.lnum >= r.start and row.lnum <= (r["end"] or r.start)
       end)
-    if eligible and (not id or M.id(row) == id) and (not line or row.lnum == line) then
+    if
+      not row.folded
+      and eligible
+      and (not id or M.id(row) == id)
+      and (not line or row.lnum == line)
+    then
       local matches, count = focus.find_symbol({ row.text }, i, symbol)
       if line then
         if matches and (not best or #row.path > #rows[best].path) then
@@ -278,15 +290,18 @@ function M.existing(view, index, col)
 end
 
 --- Build a replacement list so failed lookups never mutate the visible tree.
+--- A body longer than `fold_lines` (when positive) keeps its first
+--- `fold_lines` rows and puts the rest behind a single folded row.
 ---@param view explore_with_ai.core.view.View
 ---@param index integer
 ---@param col integer
 ---@param exp table
 ---@param lines string[]
 ---@param indent integer
+---@param fold_lines? integer
 ---@return explore_with_ai.core.view.View
 ---@return integer first
-function M.insert(view, index, col, exp, lines, indent)
+function M.insert(view, index, col, exp, lines, indent, fold_lines)
   local call = view.rows[index]
   local path = vim.list_extend(vim.list_slice(call.path), { view.next_id })
   local after = index
@@ -295,7 +310,30 @@ function M.insert(view, index, col, exp, lines, indent)
   end
   exp.id, exp.depth, exp.parent = view.next_id, #path, M.id(call)
   exp.call = { path = call.path, buf = call.buf, lnum = call.lnum, col = col }
-  local body = M.rows(exp.buf, exp.start, lines, path, call.pad + indent)
+  local pad = call.pad + indent
+  local shown = lines
+  local remaining_lines
+  if fold_lines and fold_lines > 0 and #lines > fold_lines then
+    shown = vim.list_slice(lines, 1, fold_lines)
+    remaining_lines = vim.list_slice(lines, fold_lines + 1)
+  end
+  local body = M.rows(exp.buf, exp.start, shown, path, pad)
+  if remaining_lines then
+    local fold_start = exp.start + fold_lines
+    body[#body + 1] = {
+      buf = exp.buf,
+      lnum = fold_start,
+      path = path,
+      pad = pad,
+      text = ("… %d lines"):format(#remaining_lines),
+      folded = {
+        buf = exp.buf,
+        start = fold_start,
+        ["end"] = exp.start + #lines - 1,
+        lines = remaining_lines,
+      },
+    }
+  end
   body[1].header = ("┌─ [%d] %s  %s:%d"):format(exp.id, exp.symbol, exp.file, exp.line)
   local rows = vim.list_slice(view.rows, 1, after)
   vim.list_extend(rows, body)
@@ -307,6 +345,27 @@ function M.insert(view, index, col, exp, lines, indent)
     { rows = rows, expansions = expansions, next_id = exp.id + 1 }
   ),
     after + 1
+end
+
+--- Replace the folded row at `index` with the rows it hides.
+---@param view explore_with_ai.core.view.View
+---@param index integer
+---@return explore_with_ai.core.view.View
+---@return integer count
+function M.unfold(view, index)
+  local row = view.rows[index]
+  if not row or not row.folded then
+    return view, 0
+  end
+  local folded = row.folded
+  local revealed = M.rows(folded.buf, folded.start, folded.lines, vim.list_slice(row.path), row.pad)
+  if row.header and revealed[1] then
+    revealed[1].header = row.header
+  end
+  local rows = vim.list_slice(view.rows, 1, index - 1)
+  vim.list_extend(rows, revealed)
+  vim.list_extend(rows, view.rows, index + 1)
+  return vim.tbl_extend("force", view, { rows = rows }), #revealed
 end
 
 ---@param view explore_with_ai.core.view.View
@@ -327,7 +386,12 @@ function M.collapse(view, id)
       end
     else
       table.insert(rows, row)
-      if row.lnum == call.lnum and row.buf == call.buf and vim.deep_equal(row.path, call.path) then
+      if
+        not row.folded
+        and row.lnum == call.lnum
+        and row.buf == call.buf
+        and vim.deep_equal(row.path, call.path)
+      then
         index = #rows
       end
     end
@@ -374,7 +438,7 @@ end
 function M.result(v, exp)
   local lines = {}
   for _, row in ipairs(v.rows) do
-    if M.id(row) == exp.id then
+    if M.id(row) == exp.id and not row.folded then
       table.insert(lines, utf8(row.text))
       if #lines == 500 then
         break
@@ -411,13 +475,16 @@ function M.draw(view)
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   for i, row in ipairs(view.rows) do
     local depth = #row.path
-    if depth > 0 then
+    if depth > 0 or row.folded then
       local pad = (" "):rep(row.pad)
       api.nvim_buf_set_extmark(buf, ns, i - 1, 0, {
-        line_hl_group = "ExploreWithAiExp" .. math.min(depth, 5),
-        virt_text = { { pad .. ("│"):rep(depth), "Comment" } },
-        virt_text_pos = "inline",
-        virt_lines_above = true,
+        end_col = row.folded and #row.text or nil,
+        hl_group = row.folded and "Comment" or nil,
+        priority = row.folded and 200 or nil,
+        line_hl_group = depth > 0 and ("ExploreWithAiExp" .. math.min(depth, 5)) or nil,
+        virt_text = depth > 0 and { { pad .. ("│"):rep(depth), "Comment" } } or nil,
+        virt_text_pos = depth > 0 and "inline" or nil,
+        virt_lines_above = row.header and true or nil,
         virt_lines = row.header and { { { pad .. row.header, "Title" } } } or nil,
       })
     end

@@ -22,6 +22,14 @@ end
 local function expand_at_cursor(plugin, recursive)
   local cursor = api.nvim_win_get_cursor(0)
   local row = state.view.rows[cursor[1]]
+  if row and row.folded then
+    local next_view = view.unfold(state.view, cursor[1])
+    view.draw(next_view)
+    state.view = next_view
+    api.nvim_win_set_cursor(0, { cursor[1], 0 })
+    vim.cmd.redraw()
+    return
+  end
   local word = vim.fn.expand("<cword>")
   local matches = require("explore_with_ai.core.focus").find_symbol({ row.text }, 1, word)
   for i, m in ipairs(matches or {}) do

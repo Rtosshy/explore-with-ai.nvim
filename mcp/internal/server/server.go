@@ -25,7 +25,7 @@ const instructions = `Read code together with the user in their running Neovim.
 
 - These tools control one window, the reading window. It is the user's window at the first call and stays the same until it is closed.
 - Start with nvim_where to locate the cursor, highlight lines with nvim_focus and explain them with nvim_annotate. You can include focus in the same call.
-- Use nvim_step_in to read the callee on its own and nvim_step_out to return. Use nvim_expand to read it in the caller's flow.
+- Use nvim_step_in to read the callee on its own and nvim_step_out to return. Use nvim_expand to read it in the caller's flow. A long body is folded after 30 lines: read the rest with nvim_read, or pass lines to expand only the part you need.
 - Inspect the expanded tree with nvim_view_rows, fold a branch with nvim_collapse or return to the original file with nvim_close_view.
 - Use nvim_references to see who calls a function.
 - Use nvim_read to inspect code without changing the screen or nvim_open to show a file in the reading window.
