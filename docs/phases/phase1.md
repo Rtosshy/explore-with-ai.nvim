@@ -10,7 +10,7 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 
 | モジュール | 作るもの |
 |---|---|
-| `init.lua` | `setup()`：ハイライトグループ（`ReadWithAiFocusLine` / `ReadWithAiFocusWord`）の定義、`ColorScheme` での定義し直し、`registry` の開始 |
+| `init.lua` | `setup()`：ハイライトグループ（`ReadWithAiFocusLine` / `ReadWithAiFocusWord`）の定義、`ColorScheme` と `OptionSet background` での定義し直し、`registry` の開始 |
 | `rpc.lua` | `dispatch(method, params)`。戻り値を `{ ok, result }` / `{ ok = false, error = { code, message, data } }` にそろえる。`pcall` でエラーを捕まえる。`hello` メソッド（`protocol = 1`） |
 | `api.lua` | `get_location` / `read_range` / `open` / `focus` / `clear_focus` |
 | `state.lua` | `win`（AI が操作するウィンドウ）と `current`（フォーカス） |

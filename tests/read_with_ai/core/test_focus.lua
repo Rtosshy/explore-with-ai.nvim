@@ -307,6 +307,21 @@ T["define_highlights()"]["links to CursorLine when Normal has no background"] = 
   eq(get_hl("ReadWithAiFocusLine", false), get_hl("CursorLine", false))
 end
 
+T["define_highlights()"]["switches back to CursorLine when Normal loses its background"] = function()
+  child.api.nvim_set_hl(0, "CursorLine", { bg = "#445566" })
+  child.api.nvim_set_hl(0, "Normal", { fg = "#ffffff" })
+  child.lua("focus.define_highlights()")
+  eq(get_hl("ReadWithAiFocusLineAuto", true).link, "CursorLine")
+
+  child.api.nvim_set_hl(0, "Normal", { bg = "#000000" })
+  child.lua("focus.define_highlights()")
+  eq(get_hl("ReadWithAiFocusLine", false).bg, 0x1a1a1a)
+
+  child.api.nvim_set_hl(0, "Normal", { fg = "#ffffff" })
+  child.lua("focus.define_highlights()")
+  eq(get_hl("ReadWithAiFocusLineAuto", true).link, "CursorLine")
+end
+
 T["define_highlights()"]["recomputes the line colour when Normal changes"] = function()
   child.lua([[
     vim.api.nvim_set_hl(0, "Normal", { bg = "#ffffff" })
@@ -690,6 +705,16 @@ T["_show()"]["shows all of a range whose virtual lines are on one side"] = funct
     view()
     eq({ at, scrolloff, child.lua_get("focus._is_visible(50, 59)") }, { at, scrolloff, true })
   end
+end
+
+T["_show()"]["moves off center when no cursor position works there"] = function()
+  fill_buffer(100)
+  child.o.scrolloff = 5
+  -- Nine buffer lines and their notes leave one spare row.
+  add_virt_lines(54, win_height() - 10, false)
+  child.lua("focus._show(0, 50, 58)")
+  child.cmd("redraw")
+  eq(child.lua_get("focus._is_visible(50, 58)"), true)
 end
 
 T["_show()"]["shows all of a range exactly as tall as the window"] = function()

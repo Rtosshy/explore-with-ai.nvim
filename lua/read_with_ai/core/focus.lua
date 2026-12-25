@@ -366,6 +366,27 @@ function M._first_nonblank(lnum)
   return { lnum, (text:find("%S") or 1) - 1 }
 end
 
+-- The middle screen row may be virtual or partway through a wrapped line.
+local function try_from_middle(win, first, last, range_height, try)
+  local middle = first
+  local fill = fill_above(win, first)
+  while middle < last and fill + text_rows(win, first, middle) < range_height / 2 do
+    middle = middle + 1
+  end
+  if try(M._first_nonblank(middle)) then
+    return true
+  end
+  for offset = 1, math.max(middle - first, last - middle) do
+    if middle - offset >= first and try(M._first_nonblank(middle - offset)) then
+      return true
+    end
+    if middle + offset <= last and try(M._first_nonblank(middle + offset)) then
+      return true
+    end
+  end
+  return false
+end
+
 --- Brings a range into view in `win`. Neither the view nor the cursor moves when
 --- all of it is on screen already.
 ---
@@ -388,14 +409,17 @@ function M._show(win, first, last, word)
     local win_height = text_area_height(win)
     local range_height = M._range_height(win, first, last)
     local fits = range_height <= win_height
-    local topline = M._topline(first, range_height, win_height, function(lnum)
+    local function rows_above(lnum)
       return text_rows(win, lnum, first - 1)
-    end)
-    local topfill = fits and topline == first and fill_above(win, first) or 0
+    end
+    local centered = M._topline(first, range_height, win_height, rows_above)
+    local start = M._first_nonblank(first)
+    local fill = fits and fill_above(win, first) or 0
 
-    local function try(cursor)
+    local function place(topline, cursor)
       -- The cursor first: Neovim would undo a scroll that leaves it off screen.
       vim.api.nvim_win_set_cursor(win, cursor)
+      local topfill = topline == first and fill or 0
       vim.fn.winrestview({ topline = topline, topfill = topfill, skipcol = 0 })
       if fits then
         return M._is_visible(first, last)
@@ -403,35 +427,33 @@ function M._show(win, first, last, word)
       return start_not_above(first)
     end
 
-    local start = M._first_nonblank(first)
-    if (word ~= nil and try({ word[1], word[2] })) or try(start) then
+    local function try_topline(topline)
+      local function try(cursor)
+        return place(topline, cursor)
+      end
+      return (word ~= nil and try({ word[1], word[2] }))
+        or try(start)
+        or (fits and try_from_middle(win, first, last, range_height, try))
+    end
+
+    if try_topline(centered) then
       return
     end
     if fits then
-      -- Start at the middle by screen height, counting wraps and virtual lines.
-      local middle = first
-      while
-        middle < last
-        and fill_above(win, first) + text_rows(win, first, middle) < range_height / 2
-      do
-        middle = middle + 1
-      end
-      -- The middle screen row may be virtual or partway through a wrapped
-      -- line. Try nearby lines in both directions until 'scrolloff' allows it.
-      if try(M._first_nonblank(middle)) then
-        return
-      end
-      for offset = 1, math.max(middle - first, last - middle) do
-        if middle - offset >= first and try(M._first_nonblank(middle - offset)) then
+      -- Stop searching upwards as soon as the range would run off the bottom.
+      local above, below = centered - 1, centered + 1
+      while above >= 1 or below <= first do
+        if above >= 1 and rows_above(above) + range_height > win_height then
+          above = 0
+        end
+        if (above >= 1 and try_topline(above)) or (below <= first and try_topline(below)) then
           return
         end
-        if middle + offset <= last and try(M._first_nonblank(middle + offset)) then
-          return
-        end
+        above, below = above - 1, below + 1
       end
     end
     -- Column 0, as the indent alone may be taller than the window.
-    try({ first, 0 })
+    place(centered, { first, 0 })
   end)
 end
 

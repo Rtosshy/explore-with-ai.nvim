@@ -53,7 +53,21 @@ T["setup()"]["updates the line colour on a background change without a colorsche
   ]])
   local dark = child.lua_get(line_bg)
   child.o.background = "light"
-  eq(child.lua_get(line_bg) ~= dark, true)
+  local light = child.lua_get(line_bg)
+  eq(type(dark), "number")
+  eq(type(light), "number")
+  eq(light ~= dark, true)
+end
+
+T["setup()"]["keeps the user's line colour on a background change"] = function()
+  child.lua([[
+    vim.g.colors_name = nil
+    vim.o.background = "dark"
+    M.setup()
+    vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", { bg = "#112233" })
+  ]])
+  child.o.background = "light"
+  eq(child.lua_get(line_bg), 0x112233)
 end
 
 T["setup()"]["recomputes the highlight groups after :colorscheme"] = function()
