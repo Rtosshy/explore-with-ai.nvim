@@ -214,8 +214,14 @@ local function convert(bytes, encoding)
     return nil
   end
   local text = vim.iconv(bytes, encoding, "utf-8")
-  -- iconv may silently substitute question marks for unconvertible bytes.
-  if text and valid_utf8(text) and vim.iconv(text, "utf-8", encoding) == bytes then
+  if not text or not valid_utf8(text) then
+    return nil
+  end
+  -- iconv() puts a question mark in place of what it cannot convert. Converting
+  -- back is no test: CP932 has several byte sequences for one character.
+  local _, before = bytes:gsub("%?", "")
+  local _, after = text:gsub("%?", "")
+  if after <= before then
     return text
   end
 end
@@ -237,11 +243,27 @@ end
 local function read_file(path)
   check_file(path)
   -- Decode before splitting: a newline can span multiple bytes.
-  local file = assert(io.open(path, "rb"))
-  local bytes = file:read("*a")
-  file:close()
-  local text = decode(bytes):gsub("\r\n", "\n"):gsub("\n$", "")
-  return vim.split(text, "\n", { plain = true })
+  local file = io.open(path, "rb")
+  local bytes = file and file:read("*a")
+  if file then
+    file:close()
+  end
+  if not bytes then
+    errors.raise("FILE_NOT_FOUND", "Cannot read " .. path, { file = display(path) })
+  end
+  local text = decode(bytes)
+  local lines = vim.split(text:gsub("\n$", ""), "\n", { plain = true })
+  -- As Neovim does, take CRLF for the line ending only when every line has it.
+  local ends_with_newline = text:sub(-1) == "\n"
+  for i, line in ipairs(lines) do
+    if line:sub(-1) ~= "\r" and (i < #lines or ends_with_newline) then
+      return lines
+    end
+  end
+  for i, line in ipairs(lines) do
+    lines[i] = line:gsub("\r$", "")
+  end
+  return lines
 end
 
 -- Neovim knows a file by its inode, so this also finds it under another name (a
@@ -356,9 +378,14 @@ local function settle_disk_change(buf)
     callback = function()
       vim.v.fcs_choice = ""
       if vim.v.fcs_reason == "conflict" then
-        local file = filename(buf)
+        local file = vim.fs.basename(nvim.nvim_buf_get_name(buf))
         vim.schedule(function()
-          vim.notify(file .. " changed on disk. Kept unsaved changes.", vim.log.levels.WARN)
+          local text = file .. " changed on disk. Kept unsaved changes."
+          -- A message that needs a second line would make Neovim wait for Enter.
+          if vim.fn.strdisplaywidth(text) > vim.v.echospace then
+            text = vim.fn.strcharpart("A file changed on disk.", 0, vim.v.echospace)
+          end
+          vim.notify(text, vim.log.levels.WARN)
         end)
       end
     end,
@@ -416,16 +443,6 @@ function M.open(params)
   end
   local win = target()
   local buf = loaded_buffer(path)
-  local shown = nvim.nvim_win_get_buf(win)
-  if shown ~= buf and vim.wo[win].winfixbuf then
-    local file = filename(shown)
-    errors.raise(
-      "WINDOW_FIXED",
-      ("Window is pinned to %s. Close that window or unset 'winfixbuf'."):format(
-        file ~= "" and file or "[No Name]"
-      )
-    )
-  end
   local total
   if buf then
     settle_disk_change(buf)
@@ -435,6 +452,16 @@ function M.open(params)
   end
   if line then
     integer("line", line, total)
+  end
+  local shown = nvim.nvim_win_get_buf(win)
+  if shown ~= buf and vim.wo[win].winfixbuf then
+    local file = filename(shown)
+    errors.raise(
+      "WINDOW_FIXED",
+      ("Window is pinned to %s. Close that window or unset 'winfixbuf'."):format(
+        file ~= "" and file or "[No Name]"
+      )
+    )
   end
   buf = buf or vim.fn.bufadd(path)
   nvim.nvim_win_call(win, function()

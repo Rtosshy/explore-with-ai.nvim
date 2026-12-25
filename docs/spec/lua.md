@@ -114,7 +114,7 @@ lua/explore_with_ai/
    - `occurrence` を省略すると、範囲の中で見つかったものを全部強調する。`occurrence = n` なら上から n 番目だけ。
    - 行をまたぐ `symbol` には対応しない。
    - **1 つでも見つからなければ（`occurrence` が見つかった数より大きい場合も）、何も描かずに失敗を返す**。`api` は `SYMBOL_NOT_FOUND` にし、見つかった数を `data` に入れる。
-2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`explore_with_ai_focus` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。
+2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`explore_with_ai_focus` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。範囲ごとに今の行を追う extmark（名前空間 `explore_with_ai_focus_ranges`）も一緒に消す。
 3. **ハイライトグループを定義する**（`define_highlights()`、`default = true`）。`setup()` を通らずに呼ばれても色が付くようにするため、毎回呼ぶ。
 4. **行を描く**：重なっている範囲と隣り合う範囲は 1 つにまとめ、範囲ごとに extmark を 1 個置き、`hl_group = "ExploreWithAiFocusLine"` と `hl_eol = true` を付ける。
    - `line_hl_group` は使わない。priority に関係なく、`hl_group` で付けた単語の強調より上に来て、単語の色を消してしまう。

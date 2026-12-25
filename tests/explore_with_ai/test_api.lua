@@ -597,6 +597,7 @@ T["open reports the file pinned in the target window"] = function()
     vim.wo.winfixbuf = true
     vim.cmd("new")
     vim.wo.winfixbuf = false
+    vim.fn.writefile({"another"}, path .. ".other")
     err = rpc.dispatch("open",{file=path .. ".other"}).error
   ]])
   eq(child.lua_get("err.code"), "WINDOW_FIXED")
@@ -639,7 +640,7 @@ T["open schedules one warning per disk conflict"] = function()
   eq(child.lua_get("immediate"), 0)
   eq(child.lua_get("#notices"), 1)
   eq(child.lua_get("notices[1][2] == vim.log.levels.WARN"), true)
-  eq(child.lua_get("notices[1][1]:find(path,1,true) ~= nil"), true)
+  eq(child.lua_get('notices[1][1]:find("changed on disk", 1, true) ~= nil'), true)
 end
 
 T["open does not warn for unsaved changes alone"] = function()
@@ -654,6 +655,42 @@ T["open does not warn for an unmodified buffer without autoread"] = function()
   child.lua(change_on_disk)
   child.lua("api.open({file=path})")
   eq(child.lua_get("#notices"), 0)
+end
+
+T["a long file name in the notice does not make Neovim wait"] = function()
+  child.o.columns, child.o.lines = 60, 20
+  child.lua(
+    [[path = dir .. "/" .. ("long"):rep(20) .. ".lua"; vim.fn.writefile({"1","2","3"}, path)]]
+  )
+  child.lua([[api.open({file=path}); a.nvim_set_current_line("unsaved")]])
+  child.lua(change_on_disk)
+  child.lua_notify([[api.open({file=path})]])
+  vim.uv.sleep(100)
+  eq(child.api.nvim_get_mode().blocking, false)
+  eq(child.cmd_capture("messages"):find("changed on disk", 1, true) ~= nil, true)
+end
+
+T["read_range accepts CP932 characters with several byte sequences"] = function()
+  child.lua([[
+    vim.o.fileencodings = "ucs-bom,utf-8,cp932,latin1"
+    local f = io.open(path, "wb")
+    f:write("\250\74 \237\64 \135\144?\n")
+    f:close()
+    function read() return api.read_range({file=path,start=1,["end"]=1}).lines end
+    closed = read()
+    api.open({file=path})
+  ]])
+  eq(child.lua_get("closed"), child.lua_get("read()"))
+  eq(child.lua_get("vim.bo.fileencoding"), "cp932")
+end
+
+T["read_range keeps the carriage returns of mixed line endings"] = function()
+  child.lua([[
+    local f = io.open(path, "wb")
+    f:write("a\r\nb\n")
+    f:close()
+  ]])
+  eq(child.lua_get([[api.read_range({file=path,start=1,["end"]=2}).lines]]), { "a\r", "b" })
 end
 
 for _, encoding in ipairs({ "cp932", "euc-jp" }) do
