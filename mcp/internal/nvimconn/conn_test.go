@@ -351,7 +351,9 @@ func TestCandidateDialDeadlines(t *testing.T) {
 
 func TestDecodeFailureDoesNotRetry(t *testing.T) {
 	for name, bad := range map[string]step{
-		"integer map key": success("test", map[int]string{1: "a", 3: "b"}),
+		"integer map key":        success("test", map[int]string{1: "a", 3: "b"}),
+		"malformed request id":   rawReply("test", []any{1, "2", nil, true}),
+		"malformed array length": rawReply("test", []any{1, 2, nil}),
 		"invalid handle": {method: "test", action: func(socket net.Conn) {
 			// Complete result with a one-byte handle missing its uint16 payload.
 			_, _ = socket.Write([]byte("\x94\x01\x02\xc0\x81\xa6result\xd4\x00\xcd"))
@@ -372,7 +374,11 @@ func TestDecodeFailureDoesNotRetry(t *testing.T) {
 }
 
 func TestCutReplyRetriesOnce(t *testing.T) {
-	for name, reply := range map[string]string{"header": "\x94\x01\x02", "string": "\x94\x01\x02\xc0\x81\xa6result\xa4ab"} {
+	for name, reply := range map[string]string{
+		"before id": "\x94\x01",
+		"header":    "\x94\x01\x02",
+		"string":    "\x94\x01\x02\xc0\x81\xa6result\xa4ab",
+	} {
 		t.Run(name, func(t *testing.T) {
 			cut := step{method: "test", action: func(socket net.Conn) { _, _ = socket.Write([]byte(reply)) }}
 			f := scripted(t, []step{hello(1), cut}, []step{hello(1), success("test", "ok")})

@@ -78,6 +78,10 @@ func broken(err error) bool {
 		errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) || errors.As(err, &op)
 }
 
+func lostConnection(err error) bool {
+	return err == nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || broken(err)
+}
+
 func (p *peer) hello(ctx context.Context) (int64, error) {
 	result, err := p.call(ctx, "hello", nil)
 	if err != nil {
@@ -111,13 +115,16 @@ func (p *peer) call(ctx context.Context, method string, params any) (any, error)
 	stop := context.AfterFunc(ctx, func() { _ = p.socket.Close() })
 	defer stop()
 	if err := p.endpoint.Call("nvim_exec_lua", &response, dispatchLua, []any{method, params}); err != nil {
-		if errors.Is(err, rpc.ErrInternal) {
-			// Serve reports the cause after waking the caller with ErrInternal.
+		if errors.Is(err, rpc.ErrInternal) || errors.Is(err, rpc.ErrClosed) {
+			// Serve records the cause after waking pending calls.
 			<-p.done
-			if errors.Is(p.serveErr, io.EOF) || errors.Is(p.serveErr, io.ErrUnexpectedEOF) || broken(p.serveErr) {
-				return nil, fmt.Errorf("dispatching %s: %w: %v", method, rpc.ErrClosed, p.serveErr)
+			if lostConnection(p.serveErr) {
+				if p.serveErr != nil {
+					return nil, fmt.Errorf("dispatching %s: %w: %v", method, rpc.ErrClosed, p.serveErr)
+				}
+				return nil, fmt.Errorf("dispatching %s: %w", method, rpc.ErrClosed)
 			}
-			return nil, fmt.Errorf("decoding %s reply: %w: %v", method, err, p.serveErr)
+			return nil, fmt.Errorf("decoding %s reply: %w: %v", method, rpc.ErrInternal, p.serveErr)
 		}
 		return nil, fmt.Errorf("dispatching %s: %w", method, err)
 	}

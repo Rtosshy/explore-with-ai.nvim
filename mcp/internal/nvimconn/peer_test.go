@@ -28,6 +28,12 @@ func success(method string, result any) step {
 
 func hello(version int) step { return success("hello", map[string]any{"protocol": version}) }
 
+func rawReply(method string, message any) step {
+	return step{method: method, action: func(socket net.Conn) {
+		_ = msgpack.NewEncoder(socket).Encode(message)
+	}}
+}
+
 func disconnect(socket net.Conn) { _ = socket.Close() }
 func hang(socket net.Conn)       { _, _ = io.Copy(io.Discard, socket) }
 
