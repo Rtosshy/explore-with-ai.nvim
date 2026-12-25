@@ -273,7 +273,7 @@ view = {
 - `core/view.lua` は行のリストの計算と描画だけを受け持つ。`state.view` を読み書きするのは `api`。
 - ビューは 1 つだけ。
 
-#### `expand({ symbol, line?, occurrence?, id?, layout?, recursive?, scope?, max_depth? })`
+#### `expand({ symbol, line?, occurrence?, id?, layout?, recursive?, scope?, max_depth?, lines? })`
 
 1. **ビューがないとき**：もとになる行（`line`、なければ `state.win` のバッファにある最初のフォーカス範囲の先頭、それもなければカーソルの行）を `nav.function_range` に渡し、その範囲をビューの元のコードにする。`symbol` は、`line` があればその行、なければフォーカス範囲、フォーカスもなければこの範囲の全体から探す。`id` に 0 以外を渡したら `NO_VIEW`。
 2. **ビューがあるとき**：`line` は **元のファイルの行番号**。`id` があれば、その展開の中身の行（さらに内側の展開は含めない）だけを見る。
@@ -296,6 +296,8 @@ view = {
   - 再帰呼び出し（同じ定義の `path:line` がすでに祖先の展開にある場合）は展開しない。
   - `recursive = true` のときは、個々の呼び出しが展開できない（`NO_DEFINITION` / `AMBIGUOUS` / `NOT_EXPANDABLE` / `NO_LSP` / `VIEW_STALE` など）ならその呼び出しを飛ばして続行する。
   - `zE`（ビューのバッファの中だけ）：カーソル位置の呼び出しを `recursive = true` で展開する。
+- `lines`：`{ start, end }`（元のファイルの行番号、1 始まり）。展開する本体をその範囲に絞る。指定しなければ本体全体を使い、行数が `view.fold_lines`（既定 `30`、`0` で無効）を超えると先頭 `fold_lines` 行だけを表示して残りを「`… N lines`」の折りたたみ行 1 行にまとめる。折りたたみ行の上で `ze` / `<CR>` を押すと残りを表示する。
+- 見出しの引数対応：treesitter で呼び出し側の引数と定義側のパラメータを対応付けできるときは `┌─ [id] Func(param = arg, ...)  file:line` の形にする（可変長引数は `param...` などで崩さず表示）。対応付けできなければ従来の `┌─ [id] Func  file:line` にする。
 
 #### `collapse({ id })`
 
