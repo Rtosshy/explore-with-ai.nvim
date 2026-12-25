@@ -161,6 +161,9 @@ local function request(buf, line, col, method, timeout_ms)
   local response, reason = client:request_sync(method, params, timeout_ms, buf)
   if not response then
     if reason == "timeout" then
+      if client:is_stopped() then
+        errors.raise("INTERNAL", method .. ": LSP client stopped")
+      end
       errors.raise("LSP_TIMEOUT", method .. " timed out")
     end
     errors.raise("INTERNAL", method .. ": " .. (reason or "LSP client stopped"))

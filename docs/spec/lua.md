@@ -9,7 +9,7 @@ MCP から呼ばれる入口は `rpc.dispatch` だけ（[README.md](README.md) �
 ```
 lua/explore_with_ai/
 ├── init.lua          # setup()：ハイライト定義・autocmd・registry の開始・ユーザーコマンド
-├── rpc.lua           # L3: dispatch(method, params)・hello・エラーの形をそろえる
+├── rpc.lua           # L3: dispatch(method, params, remaining_ms?)・hello・エラーの形をそろえる
 ├── api.lua           # L2: 公開 API（MCP ツールと 1 対 1）
 ├── errors.lua        # raise(code, message, data)：意図したエラーを投げる
 ├── state.lua         # 状態（AI が操作するウィンドウ・ジャンプ履歴・フォーカス・解説）
@@ -100,7 +100,7 @@ lua/explore_with_ai/
 - 失敗したら、画面・フォーカス・スタックのどれも変えない。
 - 開いたバッファは、`open` と同じく一覧（`:ls`）に残し、`step_out` しても閉じない（ユーザーが後で見返せるように）。
 - ユーザーのジャンプリストには、`open` と同じく移動する前の位置を 1 つ残す。
-- LSP の待ち時間は `setup({ lsp_timeout_ms = 5000 })`。MCP の上限（10 秒）より長く待つと、AI がエラーを受け取った後に画面が動いてしまうので、8 秒より長い値は 8 秒として扱う。`setup()` なしでも 5 秒。
+- LSP の待ち時間は `setup({ lsp_timeout_ms = 5000 })`。MCP の上限（10 秒）より長く待つと、AI がエラーを受け取った後に画面が動いてしまうので、8 秒より長い値は 8 秒として扱う。MCP が残り時間を渡してきたら、それより短くする。画面を変える直前にも確かめ、過ぎていたら `LSP_TIMEOUT` にして何も変えない。`setup()` なしでも 5 秒。
 
 ### `step_out()`
 

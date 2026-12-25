@@ -15,7 +15,7 @@ AI が **定義ジャンプ（gd 相当）でコードをステップイン** �
 | | `function_range`：treesitter で定義位置を囲む関数のノード（`function_declaration` / `method_declaration` など）を求める。見つからなければ ±15 行 |
 | | `find_symbol`：範囲の中から `symbol` の `occurrence` 番目を探して、位置を返す |
 | `api.lua` | `step_in` / `step_out` / `references`。`open` の `symbol` 引数 |
-| `state.lua` | `stack`（`{ buf, file, line, col, range }`） |
+| `state.lua` | `stack`（形は [仕様](../spec/lua.md) を参照） |
 
 - LSP のタイムアウトは設定できるようにする（既定値はこのフェーズで決める）。MCP 側の 10 秒より短くする。
 - 定義が 2 件以上なら、ジャンプせずに候補を返す（`AMBIGUOUS`）。

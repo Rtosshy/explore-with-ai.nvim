@@ -424,7 +424,7 @@ end
 -- Leave time for loading and rendering before MCP's 10-second deadline.
 local MAX_LSP_TIMEOUT_MS = 8000
 
-local function call_site(win, params)
+local function call_site(win, params, deadline)
   local buf = nvim.nvim_win_get_buf(win)
   check_symbol("symbol", params.symbol)
   local occurrence = optional(params.occurrence)
@@ -442,6 +442,10 @@ local function call_site(win, params)
   end
   local row, col = find(buf, ranges or { { start = line } }, params.symbol, occurrence or 1)
   local timeout = integer("lsp_timeout_ms", require("explore_with_ai").config.lsp_timeout_ms)
+  if deadline then
+    local remaining = math.floor((deadline - vim.uv.hrtime()) / 1e6)
+    timeout = math.min(timeout, math.max(1, remaining - 1000))
+  end
   return buf, row, col, math.min(timeout, MAX_LSP_TIMEOUT_MS)
 end
 
@@ -454,20 +458,43 @@ local function snippets(items, texts)
 end
 
 ---@param params table
+---@param deadline? number Monotonic time in nanoseconds.
 ---@return table
-function M.references(params)
+function M.references(params, deadline)
   local win = target()
-  local buf, line, col, timeout = call_site(win, params)
+  local buf, line, col, timeout = call_site(win, params, deadline)
   local items, texts, total = nav.references(buf, line, col, timeout, display)
   state.win = win
   return { references = snippets(items, texts), total = total }
 end
 
+local hide_commands = { wipe = "bwipeout", delete = "bdelete", unload = "bunload" }
+
+-- Defer destructive policies until the caller is no longer needed for rollback.
+local function protect_caller(buf)
+  local hidden = vim.bo[buf].bufhidden
+  if hide_commands[hidden] then
+    vim.bo[buf].bufhidden = "hide"
+    return hidden
+  end
+end
+
+local function restore_policy(buf, hidden, success)
+  if not hidden or not nvim.nvim_buf_is_valid(buf) then
+    return
+  end
+  vim.bo[buf].bufhidden = hidden
+  if success and not vim.bo[buf].modified and #vim.fn.win_findbuf(buf) == 0 then
+    vim.cmd("silent " .. hide_commands[hidden] .. " " .. buf)
+  end
+end
+
 ---@param params table
+---@param deadline? number Monotonic time in nanoseconds.
 ---@return table
-function M.step_in(params)
+function M.step_in(params, deadline)
   local win = target()
-  local buf, line, col, timeout = call_site(win, params)
+  local buf, line, col, timeout = call_site(win, params, deadline)
   local tick = nvim.nvim_buf_get_changedtick(buf)
   local items, texts = nav.definition(buf, line, col, timeout)
   if #items == 0 then
@@ -485,9 +512,16 @@ function M.step_in(params)
   if nvim.nvim_win_get_buf(win) ~= buf or nvim.nvim_buf_get_changedtick(buf) ~= tick then
     errors.raise("INTERNAL", "Caller changed during definition lookup. Call nvim_step_in again.")
   end
+  if deadline and vim.uv.hrtime() >= deadline then
+    errors.raise("LSP_TIMEOUT", "Definition lookup exceeded the RPC deadline")
+  end
   local current, previous_win = state.current, state.win
   local frame = stack.capture(win, line, col, current)
+  local hidden
   local ok, result = pcall(function()
+    if target_buf ~= buf then
+      hidden = protect_caller(buf)
+    end
     local shown = show(win, target_buf, dest.path)
     table.insert(state.stack, frame)
     local row = math.min(dest.line, nvim.nvim_buf_line_count(shown))
@@ -500,6 +534,7 @@ function M.step_in(params)
     result.depth = #state.stack
     return result
   end)
+  pcall(restore_policy, buf, hidden, ok)
   if ok then
     return result
   end
@@ -511,6 +546,7 @@ function M.step_in(params)
   pcall(stack.release, frame)
   pcall(nvim.nvim_win_call, win, function()
     if nvim.nvim_get_current_buf() ~= buf then
+      settle_disk_change(buf)
       show_buffer(buf, true)
     end
     vim.fn.winrestview(frame.view)

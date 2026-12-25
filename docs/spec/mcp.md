@@ -162,7 +162,7 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 - dispatch：`step_in`
 - 結果の例
   ```
-  → fmt/print.go:295 (func Fprintln), depth 1
+  → fmt/print.go:295 (Fprintln), depth 1
   295│func Fprintln(w io.Writer, a ...any) (n int, err error) {
   296│	p := newPrinter()
   ...

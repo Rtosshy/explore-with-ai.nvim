@@ -151,6 +151,14 @@ func TestClear(t *testing.T) {
 	}
 }
 
+func TestStepInTypeDefinition(t *testing.T) {
+	got := StepIn(nil, fields{"file": "a.go", "line": int64(1), "symbol": "User",
+		"start": int64(1), "lines": []any{"type User struct{}"}})
+	if got != "→ a.go:1 (User), depth 0\n1│type User struct{}" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStepInTruncatedRange(t *testing.T) {
 	got := StepIn(nil, fields{"file": "a.go", "line": int64(10), "depth": uint64(2),
 		"start": int64(9), "total": int64(900), "lines": []any{"// f", "func f() {"}, "next": int64(11)})

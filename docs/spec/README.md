@@ -78,8 +78,9 @@ AI が起動中の Neovim を操作しながら、コードリーディングを
 
 #### L3 RPC 境界（`lua/explore_with_ai/rpc.lua`）
 
-- MCP から呼ばれる **唯一の関数**：`require("explore_with_ai.rpc").dispatch(method, params)`
-  - MCP 側は `nvim_exec_lua("return require('explore_with_ai.rpc').dispatch(...)", {method, params})` だけを使う。
+- MCP から呼ばれる **唯一の関数**：`require("explore_with_ai.rpc").dispatch(method, params, remaining_ms?)`
+  - MCP 側は `nvim_exec_lua("return require('explore_with_ai.rpc').dispatch(...)", {method, params, remaining_ms})` だけを使う。
+  - `remaining_ms` は、MCP がエラーを返すまでの残り時間。Lua はこれより長く LSP を待たず、過ぎていたら画面を変えない。AI がエラーを受け取った後に画面が動くのを防ぐため。省略すると期限なし。
 - 戻り値は必ずこの形にそろえる。
   ```lua
   { ok = true,  result = {...} }
@@ -205,10 +206,10 @@ LSP を使ってジャンプし、**移動履歴をスタックで持つ**（ス
 
 | API | 内容 |
 |---|---|
-| `open(file, line?)` | ファイルを開いて指定した行へ移動 |
-| `step_in(symbol?, line?)` | 定義へジャンプ（gd 相当）。`symbol` を渡すと、現在の表示範囲からそのシンボルを探してカーソルを置き、そこから定義へ飛ぶ。移動前の位置をスタックに積む |
+| `open(file, line?, symbol?)` | ファイルを開いて、指定した行か `symbol` のある行へ移動 |
+| `step_in(symbol, line?, occurrence?)` | 定義へジャンプ（gd 相当）。`symbol` を `line` の行、なければフォーカス範囲、それもなければカーソルの行から探す。移動前の位置をスタックに積む |
 | `step_out()` | スタックから 1 つ戻る（`<C-o>` 相当。ただし AI の移動だけを対象にする） |
-| `references(symbol?)` | 参照一覧を返す（移動はしない） |
+| `references(symbol, line?, occurrence?)` | 参照一覧を返す（移動はしない） |
 | `get_location()` | 現在のファイル・行・列・カーソル下の単語・関数名を返す |
 | `read_range(file?, start, end)` | 指定範囲のテキストを行番号付きで返す（AI が読むためのもの。表示は変えない）。一度に 500 行まで |
 

@@ -1,6 +1,6 @@
 --- The only entry point called from outside Neovim (the MCP server):
 ---
----   require("explore_with_ai.rpc").dispatch(method, params)
+---   require("explore_with_ai.rpc").dispatch(method, params, remaining_ms)
 ---
 --- Every call returns one of
 ---   { ok = true,  result = ... }
@@ -24,7 +24,7 @@ M.protocol = 1
 
 local api = require("explore_with_ai.api")
 
----@type table<string, fun(params: table): any>
+---@type table<string, fun(params: table, deadline?: number): any>
 local methods = {
   get_location = api.get_location,
   read_range = api.read_range,
@@ -53,8 +53,9 @@ end
 
 ---@param method string
 ---@param params? table
+---@param remaining_ms? integer
 ---@return explore_with_ai.rpc.Response
-function M.dispatch(method, params)
+function M.dispatch(method, params, remaining_ms)
   local fn = methods[method]
   if fn == nil then
     return {
@@ -81,7 +82,12 @@ function M.dispatch(method, params)
     }
   end
 
-  local ok, res = pcall(fn, params)
+  -- request_sync can reenter dispatch, so keep the deadline on this call's stack.
+  local deadline
+  if type(remaining_ms) == "number" then
+    deadline = vim.uv.hrtime() + remaining_ms * 1e6
+  end
+  local ok, res = pcall(fn, params, deadline)
   if ok then
     return { ok = true, result = res }
   end

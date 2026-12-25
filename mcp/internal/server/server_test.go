@@ -133,7 +133,7 @@ func TestCallTool(t *testing.T) {
 		{"nvim_step_in", "step_in", object{"symbol": "Fprintln", "line": 307.0, "occurrence": 2.0},
 			object{"file": "fmt/print.go", "line": int64(295), "symbol": "Fprintln", "depth": int64(1),
 				"start": int64(295), "lines": []any{"func Fprintln() {}"}},
-			"→ fmt/print.go:295 (func Fprintln), depth 1\n295│func Fprintln() {}"},
+			"→ fmt/print.go:295 (Fprintln), depth 1\n295│func Fprintln() {}"},
 		{"nvim_step_out", "step_out", object{}, object{"file": "a.go", "line": int64(5), "depth": int64(0)},
 			"← a.go:5, depth 0\nfocus: none"},
 		{"nvim_references", "references", object{"symbol": "f"},

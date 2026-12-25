@@ -59,9 +59,13 @@ func lineRange(value any) string {
 }
 
 func position(result map[string]any) string {
+	return symbolPosition(result, "func ")
+}
+
+func symbolPosition(result map[string]any, prefix string) string {
 	text := fmt.Sprintf("%s:%d", filename(result["file"]), integer(result["line"]))
 	if symbol := str(result["symbol"]); symbol != "" {
-		text += " (func " + symbol + ")"
+		text += " (" + prefix + symbol + ")"
 	}
 	return text
 }
@@ -117,7 +121,7 @@ func codeExcerpt(result map[string]any, end int) string {
 
 // StepIn shows the destination and the definition around it.
 func StepIn(_, result map[string]any) string {
-	return fmt.Sprintf("→ %s, depth %d\n%s", position(result), integer(result["depth"]), codeExcerpt(result, 0))
+	return fmt.Sprintf("→ %s, depth %d\n%s", symbolPosition(result, ""), integer(result["depth"]), codeExcerpt(result, 0))
 }
 
 // StepOut shows the restored location and focus.

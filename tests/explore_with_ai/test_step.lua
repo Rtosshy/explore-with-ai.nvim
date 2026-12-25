@@ -547,6 +547,66 @@ T["step_in restores the caller when BufEnter redirects the jump"] = function()
   ]])
 end
 
+T["step_in restores an unmodified caller that hiding would wipe"] = function()
+  failed_step([[
+    vim.bo.bufhidden="wipe"
+    a.nvim_create_autocmd("BufEnter", {pattern="target.lua",once=true,callback=function()
+      vim.cmd("enew")
+    end})
+  ]])
+  eq(child.lua_get("{a.nvim_get_current_buf()==caller,vim.bo.bufhidden}"), { true, "wipe" })
+end
+
+T["a caller with bufhidden=wipe goes away once step_in succeeded"] = function()
+  child.lua([[start(); vim.bo.bufhidden="wipe"; res=step()]])
+  eq(child.lua_get("{res.ok,a.nvim_buf_is_valid(caller)}"), { true, false })
+  eq(child.lua_get([[rpc.dispatch("step_out",{}).result.line]]), 2)
+end
+
+T["a failed step_in returns to an unsaved caller that changed on disk"] = function()
+  child.lua([[
+    start()
+    a.nvim_buf_set_lines(0,0,1,true,{"-- mine"})
+    a.nvim_create_autocmd("BufEnter", {pattern="target.lua",once=true,callback=function()
+      vim.fn.writefile({"-- theirs","x","y","z"},"caller")
+      vim.uv.fs_utime("caller",1,1)
+      vim.cmd("enew")
+    end})
+    res=step()
+  ]])
+  eq(child.is_blocked(), false)
+  eq(child.lua_get("res.error.code"), "INTERNAL")
+  eq(child.lua_get("a.nvim_get_current_buf()==caller"), true)
+  eq(child.lua_get("a.nvim_buf_get_lines(0,0,1,true)"), { "-- mine" })
+end
+
+T["the time left for the call limits the wait for the server"] = function()
+  child.lua([[
+    start({silent=true})
+    local now=vim.uv.hrtime()
+    res=rpc.dispatch("step_in",{symbol="foo"},1100)
+    elapsed=(vim.uv.hrtime()-now)/1e6
+  ]])
+  eq(child.lua_get("res.error.code"), "LSP_TIMEOUT")
+  eq(child.lua_get("elapsed < 1000"), true)
+end
+
+T["step_in does not move the screen after the caller gave up"] = function()
+  child.lua([[start(); before=snapshot(); res=rpc.dispatch("step_in",{symbol="foo"},0)]])
+  eq(child.lua_get("res.error.code"), "LSP_TIMEOUT")
+  eq(child.lua_get("vim.deep_equal(before,snapshot())"), true)
+end
+
+T["a server that stops during the lookup is not a timeout"] = function()
+  child.lua([[
+    require("explore_with_ai").setup({lsp_timeout_ms=300})
+    local id=start({silent=true})
+    vim.defer_fn(function() vim.lsp.get_client_by_id(id):stop(true) end,50)
+    res=step()
+  ]])
+  eq(child.lua_get("res.error.code"), "INTERNAL")
+end
+
 T["step_in restores the view and focus if reading the definition fails"] = function()
   failed_step([[
     api.read_range=function()
