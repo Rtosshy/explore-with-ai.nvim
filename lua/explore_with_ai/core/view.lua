@@ -20,6 +20,186 @@ local utf8 = require("explore_with_ai.core.text").utf8
 ---@field expansions table<integer, table>
 ---@field next_id integer
 
+---@class explore_with_ai.core.view.Call
+---@field lnum integer
+---@field col integer
+---@field symbol string
+
+local call_nodes = {
+  call_expression = true,
+  function_call = true,
+  call = true,
+  method_call_expression = true,
+}
+
+local identifier_nodes = {
+  identifier = true,
+  field_identifier = true,
+  property_identifier = true,
+}
+
+local skip_keywords = {
+  ["if"] = true,
+  ["elseif"] = true,
+  ["while"] = true,
+  ["for"] = true,
+  ["switch"] = true,
+  ["return"] = true,
+  ["catch"] = true,
+  ["sizeof"] = true,
+  ["typeof"] = true,
+  ["function"] = true,
+  ["func"] = true,
+  ["fn"] = true,
+  ["def"] = true,
+}
+
+local decl_keywords = {
+  ["function"] = true,
+  ["func"] = true,
+  ["fn"] = true,
+  ["def"] = true,
+}
+
+local function callee_node(node)
+  local target = node:type() == "method_call_expression" and node:field("name")[1]
+    or node:field("function")[1]
+    or node:field("name")[1]
+  while target do
+    local kind = target:type()
+    if identifier_nodes[kind] then
+      return target
+    end
+    if kind == "index_expression" or kind == "index_list_expression" then
+      target = target:field("operand")[1]
+    elseif kind == "generic_function" then
+      target = target:field("function")[1]
+    elseif
+      kind == "selector_expression"
+      or kind == "dot_index_expression"
+      or kind == "field_expression"
+    then
+      target = target:field("field")[1]
+    elseif kind == "method_index_expression" then
+      target = target:field("method")[1]
+    elseif kind == "scoped_identifier" or kind == "qualified_identifier" then
+      target = target:field("name")[1]
+    elseif kind == "attribute" then
+      target = target:field("attribute")[1]
+    elseif kind == "member_expression" then
+      target = target:field("property")[1]
+    elseif kind == "parenthesized_expression" then
+      target = target:named_child(0)
+    else
+      return nil
+    end
+  end
+end
+
+--- Fallback call scanner for buffers without an active treesitter parser.
+---@package
+---@param lines string[]
+---@param first integer
+---@return explore_with_ai.core.view.Call[]
+function M._fallback_calls(lines, first)
+  local calls = {}
+  for i, text in ipairs(lines) do
+    local lnum = first + i - 1
+    for pos, name in text:gmatch("()([%a_][%w_]*)%s*%(") do
+      local b = text:byte(pos - 1)
+      local prev_ident = b ~= nil
+        and (b >= 0x80 or text:sub(pos - 1, pos - 1):match("[%w_]") ~= nil)
+      local prev = text:sub(1, pos - 1):match("([%a_][%w_]*)%s*$")
+      if not prev_ident and not skip_keywords[name] and not (prev and decl_keywords[prev]) then
+        calls[#calls + 1] = { lnum = lnum, col = pos - 1, symbol = name }
+      end
+    end
+  end
+  return calls
+end
+
+--- Collects candidate function calls in `[first, last]` (1-based, inclusive),
+--- ordered by line and byte column.
+---@param buf integer
+---@param first integer
+---@param last integer
+---@return explore_with_ai.core.view.Call[]
+function M.calls(buf, first, last)
+  local ok, parser = pcall(vim.treesitter.get_parser, buf)
+  local parsed, trees = false, nil
+  if ok and parser then
+    parsed, trees = pcall(parser.parse, parser)
+  end
+  local tree = parsed and trees and trees[1]
+  if not tree then
+    return M._fallback_calls(api.nvim_buf_get_lines(buf, first - 1, last, true), first)
+  end
+  local found, seen = {}, {}
+  local min_row, max_row = first - 1, last - 1
+  local function visit(node)
+    local s_row, _, e_row = node:range()
+    if e_row < min_row or s_row > max_row then
+      return
+    end
+    if call_nodes[node:type()] then
+      local ident = callee_node(node)
+      if ident then
+        local row, col, end_row = ident:range()
+        if row == end_row and row >= min_row and row <= max_row then
+          local key = row .. ":" .. col
+          if not seen[key] then
+            local symbol = vim.treesitter.get_node_text(ident, buf)
+            if symbol ~= "" and not symbol:find("[\r\n%z]") then
+              seen[key] = true
+              found[#found + 1] = { lnum = row + 1, col = col, symbol = symbol }
+            end
+          end
+        end
+      end
+    end
+    for child in node:iter_children() do
+      if child:named() then
+        visit(child)
+      end
+    end
+  end
+  visit(tree:root())
+  table.sort(found, function(a, b)
+    if a.lnum == b.lnum then
+      return a.col < b.col
+    end
+    return a.lnum < b.lnum
+  end)
+  return found
+end
+
+---@param view explore_with_ai.core.view.View
+---@param exp_id integer
+---@param lnum integer
+---@return integer?
+function M.row_index(view, exp_id, lnum)
+  for i, row in ipairs(view.rows) do
+    if M.id(row) == exp_id and row.lnum == lnum then
+      return i
+    end
+  end
+end
+
+---@param view explore_with_ai.core.view.View
+---@param first integer
+---@param exp_id integer
+---@return integer
+function M.subtree_count(view, first, exp_id)
+  local count = 0
+  for i = first, #view.rows do
+    if not vim.list_contains(view.rows[i].path, exp_id) then
+      break
+    end
+    count = count + 1
+  end
+  return count
+end
+
 ---@param buf integer
 ---@param first integer
 ---@param lines string[]

@@ -11,6 +11,7 @@ M.version = "0.0.0-dev"
 ---@class explore_with_ai.Config
 ---@field lsp_timeout_ms? integer
 ---@field keymaps? explore_with_ai.Keymaps|false false defines none of them
+---@field view? explore_with_ai.ViewConfig
 local defaults = {
   lsp_timeout_ms = 5000,
   ---@class explore_with_ai.Keymaps
@@ -19,6 +20,11 @@ local defaults = {
   keymaps = {
     toggle_annotations = "<leader>ah",
     clear = "<leader>ac",
+  },
+  ---@class explore_with_ai.ViewConfig
+  ---@field exclude_dirs? string[]
+  view = {
+    exclude_dirs = { "vendor", "node_modules", ".git" },
   },
 }
 

@@ -22,10 +22,11 @@ T["setup()"] = MiniTest.new_set()
 
 T["setup()"]["works without options"] = function()
   child.lua("M.setup()")
-  eq(
-    child.lua_get("M.config"),
-    { lsp_timeout_ms = 5000, keymaps = { toggle_annotations = "<leader>ah", clear = "<leader>ac" } }
-  )
+  eq(child.lua_get("M.config"), {
+    lsp_timeout_ms = 5000,
+    keymaps = { toggle_annotations = "<leader>ah", clear = "<leader>ac" },
+    view = { exclude_dirs = { "vendor", "node_modules", ".git" } },
+  })
 end
 
 T["setup()"]["merges user options"] = function()

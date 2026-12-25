@@ -66,7 +66,9 @@ local T = MiniTest.new_set({
                   else
                     last = {method=method,params=params,name=opts.name}
                     if opts.stop then close(); return false end
-                    if not opts.silent then send(opts.err,answer) end
+                    if not opts.silent then
+                      send(opts.err, type(answer) == "function" and answer(params) or answer)
+                    end
                   end
                   return true,n
                 end,
@@ -442,6 +444,227 @@ for name, params in pairs({
       { "INVALID_ARGS", true }
     )
   end
+end
+
+for label, case in pairs({
+  ["non-boolean recursive"] = { "{symbol='foo',recursive='yes'}", "recursive" },
+  ["unknown scope"] = { "{symbol='foo',scope='buffer'}", "scope" },
+  ["zero max_depth"] = { "{symbol='foo',max_depth=0}", "max_depth" },
+  ["fractional max_depth"] = { "{symbol='foo',max_depth=1.5}", "max_depth" },
+}) do
+  T["expand rejects " .. label .. " before touching the screen"] = function()
+    child.lua("before=snapshot(); res=rpc.dispatch('expand'," .. case[1] .. ")")
+    eq(
+      child.lua_get("{res.error.code,res.error.data.arg,vim.deep_equal(before,snapshot())}"),
+      { "INVALID_ARGS", case[2], true }
+    )
+  end
+end
+
+local function setup_call_graph()
+  child.lua([[
+    function word_at(params)
+      local path = vim.uri_to_fname(params.textDocument.uri)
+      local buf = vim.fn.bufadd(path)
+      vim.fn.bufload(buf)
+      local text = a.nvim_buf_get_lines(buf, params.position.line, params.position.line + 1, false)[1] or ""
+      return text:sub(params.position.character + 1):match("^[%a_][%w_]*")
+    end
+    defs = {}
+    answer = function(params)
+      return defs[word_at(params)] or {}
+    end
+  ]])
+end
+
+T["recursive expansion skips direct recursion and expands other project calls"] = function()
+  setup_call_graph()
+  child.lua([[
+    defs.foo = loc("target.lua", 1, 9)
+    defs.bar = loc("other.lua", 1, 9)
+    res = rpc.dispatch("expand", { symbol = "foo", line = 2, recursive = true })
+    page = api.view_rows({})
+  ]])
+  eq(child.lua_get("res.ok"), true)
+  eq(child.lua_get("page.expansions"), {
+    { id = 1, parent = 0, depth = 1, symbol = "foo", file = "target.lua", line = 1 },
+    { id = 2, parent = 1, depth = 2, symbol = "bar", file = "other.lua", line = 1 },
+  })
+  eq(child.lua_get("history(caller)"), { false, 0 })
+end
+
+T["recursive expansion stops on indirect recursion"] = function()
+  setup_call_graph()
+  child.lua([[
+    vim.fn.writefile({ "function root()", "  alpha()", "end" }, "caller.lua")
+    vim.cmd("edit!")
+    vim.fn.writefile({ "function alpha()", "  beta()", "end" }, "alpha.lua")
+    vim.fn.writefile({ "function beta()", "  alpha()", "end" }, "beta.lua")
+    defs.alpha = loc("alpha.lua", 1, 9)
+    defs.beta = loc("beta.lua", 1, 9)
+    api.expand({ symbol = "alpha", recursive = true, max_depth = 5 })
+  ]])
+  eq(child.lua_get("api.view_rows({}).expansions"), {
+    { id = 1, parent = 0, depth = 1, symbol = "alpha", file = "alpha.lua", line = 1 },
+    { id = 2, parent = 1, depth = 2, symbol = "beta", file = "beta.lua", line = 1 },
+  })
+end
+
+T["recursive expansion respects max_depth"] = function()
+  setup_call_graph()
+  child.lua([[
+    vim.fn.writefile({ "function root()", "  d1()", "end" }, "caller.lua")
+    vim.cmd("edit!")
+    vim.fn.writefile({ "function d1()", "  d2()", "end" }, "d1.lua")
+    vim.fn.writefile({ "function d2()", "  d3()", "end" }, "d2.lua")
+    vim.fn.writefile({ "function d3()", "  d4()", "end" }, "d3.lua")
+    vim.fn.writefile({ "function d4() return 1 end" }, "d4.lua")
+    defs.d1 = loc("d1.lua", 1, 9)
+    defs.d2 = loc("d2.lua", 1, 9)
+    defs.d3 = loc("d3.lua", 1, 9)
+    defs.d4 = loc("d4.lua", 1, 9)
+    api.expand({ symbol = "d1", recursive = true })
+    default_count = #api.view_rows({}).expansions
+    api.close_view()
+    api.expand({ symbol = "d1", recursive = true, max_depth = 2 })
+    capped_count = #api.view_rows({}).expansions
+  ]])
+  eq(child.lua_get("{default_count, capped_count}"), { 3, 2 })
+end
+
+T["project scope skips external and excluded directories while scope=all includes them"] = function()
+  setup_call_graph()
+  child.lua([[
+    ext_dir = vim.fn.resolve(vim.fn.tempname())
+    vim.fn.mkdir(ext_dir, "p")
+    vim.fn.mkdir(dir .. "/vendor", "p")
+    vim.fn.mkdir(dir .. "/third_party", "p")
+    vim.fn.writefile({ "function root()", "  entry()", "end" }, "caller.lua")
+    vim.cmd("edit!")
+    vim.fn.writefile({
+      "function entry()",
+      "  inside()",
+      "  vendored()",
+      "  third()",
+      "  external()",
+      "end",
+    }, "entry.lua")
+    vim.fn.writefile({ "function inside() return 1 end" }, "inside.lua")
+    vim.fn.writefile({ "function vendored() return 2 end" }, "vendor/vend.lua")
+    vim.fn.writefile({ "function third() return 3 end" }, "third_party/tp.lua")
+    vim.fn.writefile({ "function external() return 4 end" }, ext_dir .. "/ext.lua")
+    local pos = { line = 0, character = 9 }
+    defs.entry = loc("entry.lua", 1, 9)
+    defs.inside = loc("inside.lua", 1, 9)
+    defs.vendored = loc("vendor/vend.lua", 1, 9)
+    defs.third = loc("third_party/tp.lua", 1, 9)
+    defs.external = { uri = vim.uri_from_fname(ext_dir .. "/ext.lua"), range = { start = pos, ["end"] = pos } }
+
+    api.expand({ symbol = "entry", recursive = true })
+    proj_symbols = vim.tbl_map(function(e) return e.symbol end, api.view_rows({}).expansions)
+    api.close_view()
+
+    api.expand({ symbol = "entry", recursive = true, scope = "all" })
+    all_symbols = vim.tbl_map(function(e) return e.symbol end, api.view_rows({}).expansions)
+    api.close_view()
+
+    require("explore_with_ai").setup({ view = { exclude_dirs = { "third_party" } } })
+    api.expand({ symbol = "entry", recursive = true })
+    custom_symbols = vim.tbl_map(function(e) return e.symbol end, api.view_rows({}).expansions)
+  ]])
+  eq(child.lua_get("proj_symbols"), { "entry", "inside", "third" })
+  eq(child.lua_get("all_symbols"), { "entry", "inside", "vendored", "third", "external" })
+  eq(child.lua_get("custom_symbols"), { "entry", "inside", "vendored" })
+end
+
+T["recursive expansion skips non-fatal child lookup failures"] = function()
+  setup_call_graph()
+  child.lua([[
+    vim.fn.writefile({ "function root()", "  entry()", "end" }, "caller.lua")
+    vim.cmd("edit!")
+    vim.fn.writefile({
+      "function entry()",
+      "  missing()",
+      "  ambig()",
+      "  not_fn()",
+      "  good()",
+      "end",
+    }, "entry.lua")
+    vim.fn.writefile({ "local not_fn = 1" }, "not_fn.lua")
+    vim.fn.writefile({ "function good() return 1 end" }, "good.lua")
+    defs.entry = loc("entry.lua", 1, 9)
+    defs.missing = {}
+    defs.ambig = { loc("target.lua", 1, 9), loc("other.lua", 1, 9) }
+    defs.not_fn = loc("not_fn.lua", 1, 6)
+    defs.good = loc("good.lua", 1, 9)
+    api.expand({ symbol = "entry", recursive = true })
+  ]])
+  eq(
+    child.lua_get("vim.tbl_map(function(e) return e.symbol end, api.view_rows({}).expansions)"),
+    { "entry", "good" }
+  )
+end
+
+T["zE is mapped locally in the view buffer and expands recursively"] = function()
+  setup_call_graph()
+  child.lua([[
+    defs.foo = loc("target.lua", 1, 9)
+    defs.bar = loc("other.lua", 1, 9)
+    -- Open the view first with single expand on bar(), then press zE on foo()
+    api.expand({ symbol = "bar", line = 3 })
+    has_map = vim.fn.maparg("zE", "n", false, true).buffer == 1
+    a.nvim_win_set_cursor(0, { 2, 2 })
+    key("zE")
+    expansions = api.view_rows({}).expansions
+    key("q")
+    after_close = vim.fn.maparg("zE", "n")
+  ]])
+  eq(child.lua_get("{has_map, #expansions, after_close}"), { true, 3, "" })
+end
+
+T["recursive expand on an already-expanded call expands its remaining children without duplicating"] = function()
+  setup_call_graph()
+  child.lua([[
+    defs.foo = loc("target.lua", 1, 9)
+    defs.bar = loc("other.lua", 1, 9)
+    first = api.expand({ symbol = "foo", line = 2, id = 0 })
+    second = api.expand({ symbol = "foo", line = 2, id = 0, recursive = true })
+    again = api.expand({ symbol = "foo", line = 2, id = 0, recursive = true })
+  ]])
+  eq(
+    child.lua_get("{first.id, second.id, again.id, #api.view_rows({}).expansions}"),
+    { 1, 1, 1, 2 }
+  )
+end
+
+T["view.calls extracts treesitter and fallback call sites"] = function()
+  child.lua([[
+    vmod = require("explore_with_ai.core.view")
+    b = a.nvim_create_buf(false, true)
+    vim.bo[b].filetype = "lua"
+    a.nvim_buf_set_lines(b, 0, -1, true, {
+      "function demo()",
+      "  pkg.alpha(obj:beta())",
+      "end",
+    })
+    ts_calls = vmod.calls(b, 2, 2)
+
+    b2 = a.nvim_create_buf(false, true)
+    vim.bo[b2].filetype = "no_such_parser"
+    a.nvim_buf_set_lines(b2, 0, -1, true, {
+      "function skip_decl()",
+      "  if (cond) then one(two()) end",
+    })
+    fb_calls = vmod.calls(b2, 1, 2)
+  ]])
+  eq(child.lua_get("ts_calls"), {
+    { lnum = 2, col = 6, symbol = "alpha" },
+    { lnum = 2, col = 16, symbol = "beta" },
+  })
+  eq(child.lua_get("fb_calls"), {
+    { lnum = 2, col = 17, symbol = "one" },
+    { lnum = 2, col = 21, symbol = "two" },
+  })
 end
 
 return T
