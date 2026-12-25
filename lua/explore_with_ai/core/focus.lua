@@ -504,6 +504,24 @@ end
 ---@field symbol string
 ---@field found integer
 
+local function undo_state(buf)
+  return vim.api.nvim_buf_call(buf, vim.fn.changenr)
+end
+
+-- An undo can report other lines than the edit did, so remember the ranges for
+-- each undo state instead of computing them backwards. Neovim numbers the new
+-- state before it reports an edit, but only after it reports an undo. So this
+-- must run once the change is over.
+local function settle(current)
+  local now = undo_state(current.buf)
+  if now ~= current.undo_state and current.saved[now] then
+    current.ranges = vim.deepcopy(current.saved[now])
+  else
+    current.saved[now] = vim.deepcopy(current.ranges)
+  end
+  current.undo_state = now
+end
+
 local function clamp(r, total)
   r.start = math.min(r.start, total)
   r["end"] = math.max(r.start, math.min(r["end"], total))
@@ -519,6 +537,8 @@ function M.range_at(buf, index)
   end
   local r = current and current.buf == buf and current.ranges[index]
   if r and vim.api.nvim_buf_is_loaded(buf) then
+    settle(current)
+    r = current.ranges[index]
     clamp(r, vim.api.nvim_buf_line_count(buf))
     return { start = r.start, ["end"] = r["end"] }
   end
@@ -541,20 +561,6 @@ end
 local function update(current, first, old, new)
   if old == new then
     return
-  end
-  -- Undo reports the reverse change. Computing from it would not bring back a
-  -- range that shrank when its lines were deleted.
-  local last = current.history[#current.history]
-  if last and last.first == first and last.old == new and last.new == old then
-    current.ranges = table.remove(current.history).ranges
-    return
-  end
-  table.insert(
-    current.history,
-    { first = first, old = old, new = new, ranges = vim.deepcopy(current.ranges) }
-  )
-  if #current.history > 100 then
-    table.remove(current.history, 1)
   end
   local total = vim.api.nvim_buf_line_count(current.buf)
   for _, r in ipairs(current.ranges) do
@@ -592,6 +598,7 @@ local function attach(buf)
         return
       end
       attach(buf)
+      settle(current)
       draw(current)
     end)
   end
@@ -601,17 +608,18 @@ local function attach(buf)
       state.focus_attached[buf] = nil
       return true -- detaches; other callbacks cannot
     end
+    local now = undo_state(buf)
+    if now ~= current.undo_state then
+      -- A new edit. Several can arrive before settle() runs.
+      current.saved[current.undo_state] = vim.deepcopy(current.ranges)
+      current.undo_state = now
+    end
     update(current, first, old, new)
     redraw_soon()
   end
   state.focus_attached[buf] = vim.api.nvim_buf_attach(buf, false, {
     on_lines = changed,
-    on_reload = function()
-      if state.current and state.current.buf == buf then
-        state.current.history = {}
-      end
-      redraw_soon()
-    end,
+    on_reload = redraw_soon,
     on_detach = function()
       state.focus_attached[buf] = nil
       redraw_soon()
@@ -656,7 +664,9 @@ function M.apply(win, ranges)
   end
   M.clear()
   M.define_highlights()
-  local current = { buf = buf, ranges = vim.deepcopy(applied), lines = {}, history = {} }
+  local current = { buf = buf, ranges = vim.deepcopy(applied), lines = {}, saved = {} }
+  current.undo_state = undo_state(buf)
+  current.saved[current.undo_state] = vim.deepcopy(applied)
   state.current = current
   attach(buf)
   draw(current)
