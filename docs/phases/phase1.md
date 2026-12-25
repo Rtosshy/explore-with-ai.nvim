@@ -24,7 +24,7 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 
 | パッケージ | 作るもの |
 |---|---|
-| `internal/registry` | `servers/*.json` の読み込み、pid の生存確認（`syscall.Kill(pid, 0)`）、cwd での絞り込み、`updated_at` が最新のものを選ぶ |
+| `internal/registry` | `servers/*.json` の読み込み、pid の生存確認（`syscall.Kill(pid, 0)`）、cwd での絞り込み、`updated_at` の新しい順に候補を返す |
 | `internal/nvimconn` | `READ_WITH_AI_SOCKET` の優先、遅延接続、`hello` によるバージョン確認、切断時に 1 回だけ再接続して再試行、`dispatch` 全体のタイムアウト（10 秒） |
 | `internal/format` | `formatCode`（`行番号│コード`）、`formatLocation`、`formatError`（コード・メッセージ・ヒント）、`nextHint` |
 | `internal/server` | ツールの表（`TOOLS`）と `handleTool`。`instructions`（このフェーズで使えるツールの分だけ） |
