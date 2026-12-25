@@ -191,12 +191,11 @@ function M._line_bg(normal, cursorline)
   return blended[1] * 0x10000 + blended[2] * 0x100 + blended[3]
 end
 
---- Defines the highlight groups, leaving alone those the user has defined.
---- Safe to call any number of times.
+--- Recomputes the internal line colour each time. The public group links to
+--- it by default so a user's own definition survives background changes.
 ---
---- The definitions do not look at 'termguicolors': Neovim may turn it on only
---- after setup() has run, and a default definition does not replace an earlier
---- one. So each group carries both its GUI and its terminal colours.
+--- Neovim may turn on 'termguicolors' after setup(). Each group carries both
+--- GUI and cterm colours, so nothing needs redefining when that happens.
 function M.define_highlights()
   local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
   local line = { link = "CursorLine" }
@@ -210,8 +209,12 @@ function M.define_highlights()
       cterm = cursorline.cterm,
     }
   end
-  line.default = true
-  vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", line)
+  vim.api.nvim_set_hl(0, "ReadWithAiFocusLineAuto", line)
+  vim.api.nvim_set_hl(
+    0,
+    "ReadWithAiFocusLine",
+    { default = true, link = "ReadWithAiFocusLineAuto" }
+  )
   vim.api.nvim_set_hl(0, "ReadWithAiFocusWord", {
     default = true,
     fg = "#000000",
@@ -405,11 +408,7 @@ function M._show(win, first, last, word)
       return
     end
     if fits then
-      -- The middle of the range is the middle of the window, as far from both
-      -- edges as 'scrolloff' can ask for. Found by screen rows, not by line
-      -- number: wrapping and virtual lines may all be on one side.
-      -- With uneven virtual lines and a huge 'scrolloff', no cursor position
-      -- may show the whole range. In that case, fall back to the range start.
+      -- Start at the middle by screen height, counting wraps and virtual lines.
       local middle = first
       while
         middle < last
@@ -417,12 +416,18 @@ function M._show(win, first, last, word)
       do
         middle = middle + 1
       end
-      -- The line before is the closer one when the middle is a virtual line.
-      if
-        try(M._first_nonblank(middle))
-        or (middle > first and try(M._first_nonblank(middle - 1)))
-      then
+      -- The middle screen row may be virtual or partway through a wrapped
+      -- line. Try nearby lines in both directions until 'scrolloff' allows it.
+      if try(M._first_nonblank(middle)) then
         return
+      end
+      for offset = 1, math.max(middle - first, last - middle) do
+        if middle - offset >= first and try(M._first_nonblank(middle - offset)) then
+          return
+        end
+        if middle + offset <= last and try(M._first_nonblank(middle + offset)) then
+          return
+        end
       end
     end
     -- Column 0, as the indent alone may be taller than the window.

@@ -43,8 +43,20 @@ T["setup()"]["defines the highlight groups"] = function()
   eq(child.fn.hlexists("ReadWithAiFocusWord"), 1)
 end
 
+local line_bg = [[vim.api.nvim_get_hl(0, { name = "ReadWithAiFocusLine", link = false }).bg]]
+
+T["setup()"]["updates the line colour on a background change without a colorscheme"] = function()
+  child.lua([[
+    vim.g.colors_name = nil
+    vim.o.background = "dark"
+    M.setup()
+  ]])
+  local dark = child.lua_get(line_bg)
+  child.o.background = "light"
+  eq(child.lua_get(line_bg) ~= dark, true)
+end
+
 T["setup()"]["recomputes the highlight groups after :colorscheme"] = function()
-  local line_bg = [[vim.api.nvim_get_hl(0, { name = "ReadWithAiFocusLine" }).bg]]
   local word_bg = [[vim.api.nvim_get_hl(0, { name = "ReadWithAiFocusWord" }).bg]]
   child.lua("M.setup()")
   local line_before, word_before = child.lua_get(line_bg), child.lua_get(word_bg)

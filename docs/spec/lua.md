@@ -82,7 +82,7 @@ lua/read_with_ai/
      - カーソルの行き先：次の順に置いてみて、範囲が全部（画面に収まらない範囲なら `start` が）見えたままになる最初の位置にする。nvim は `scrolloff` のぶんまで見えるようにスクロールし直すので、結果を計算で予測せず、置いた後の表示で確かめる。
        1. 最初の範囲で強調した単語の、最初の位置
        2. 範囲の先頭の行の、最初の空白でない文字
-       3. 範囲の真ん中の行（範囲が画面に収まるときだけ。行番号ではなく、折り返しと仮想行を含めた画面上の高さの真ん中。`scrolloff` が大きくても範囲が切れにくい）
+       3. 範囲の真ん中の行（範囲が画面に収まるときだけ。行番号ではなく、折り返しと仮想行を含めた画面上の高さの真ん中。`scrolloff` が大きくても範囲が切れにくい）。だめなら、そこから前後へ 1 行ずつ広げて範囲の中の行を順に試す
        - どれもだめなら、範囲の先頭の行の行頭にする。仮想行が偏っていて `scrolloff` がとても大きいと、範囲を全部見せられる位置が 1 つもないことがある。
      - スクロール：範囲が画面に収まるなら範囲の中央を画面の中央に、収まらなければ `start` が画面の上になるように `topline` を設定する。
      - `scrolloff` があると、`start` を画面の一番上にしても nvim がその分だけ上へ戻す。範囲の上に数行の文脈が見える動きとして受け入れる（ウィンドウのオプションは変えない）。
@@ -176,9 +176,11 @@ view = {
 | `ReadWithAiAnnotation` | 解説 | 緑系のイタリック |
 | `ReadWithAiAnnotationSign` | 解説の先頭の目印 | `DiagnosticInfo` にリンク |
 
-カラースキームを切り替えても消えないように、`ColorScheme` の autocmd で定義し直す（`ReadWithAiFocusLine` の色もここで計算し直す）。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
+カラースキームを切り替えても消えないように、`ColorScheme` と `OptionSet background` の autocmd で定義し直す（カラースキームを指定していないと、`background` を変えても `ColorScheme` は発火しない）。`ReadWithAiFocusLine` の色もここで計算し直す。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
 
-`termguicolors` の値は見ず、GUI の色と cterm の色を 1 つの定義に両方入れる。nvim は端末の応答を待って、`setup()` より後に `termguicolors` をオンにすることがある。`default = true` の定義は前の定義を置き換えないので、オフのときに作った定義が残ってしまうため。
+`ReadWithAiFocusLine` の計算した色は、内部用のグループ `ReadWithAiFocusLineAuto` に `default` なしで入れ、`ReadWithAiFocusLine` は `default = true` でそこへリンクする。`default = true` の定義は前の定義を置き換えないので、色を直接入れると、背景が変わっても古い色が残ってしまうため。ユーザーが上書きするのは `ReadWithAiFocusLine` のほうで、そうすればリンクごと置き換わる。
+
+`termguicolors` の値は見ず、GUI の色と cterm の色を 1 つの定義に両方入れる。nvim は端末の応答を待って、`setup()` より後に `termguicolors` をオンにすることがある。オンになった時点で定義し直さなくても、正しい色が出るようにするため。
 
 ## 状態（`state.lua`）
 

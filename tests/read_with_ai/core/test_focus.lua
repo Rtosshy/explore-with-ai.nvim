@@ -66,6 +66,22 @@ T["_find_in_line()"]["skips matches inside a longer identifier"] = function()
   eq(child.lua_get([[focus._find_in_line("error, err_x, err", "err")]]), { { 14, 17 } })
 end
 
+T["_find_in_line()"]["skips a Japanese identifier followed by another Japanese character"] = function()
+  eq(child.lua_get([[focus._find_in_line("変数名", "変数")]]), {})
+end
+
+T["_find_in_line()"]["is case sensitive"] = function()
+  eq(child.lua_get([[focus._find_in_line("Err", "err")]]), {})
+end
+
+T["_find_in_line()"]["returns every match on the line"] = function()
+  eq(child.lua_get([[focus._find_in_line("x, x, x", "x")]]), { { 0, 1 }, { 3, 4 }, { 6, 7 } })
+end
+
+T["_find_in_line()"]["treats Lua pattern characters literally"] = function()
+  eq(child.lua_get([[focus._find_in_line("axb a.b", "a.b")]]), { { 4, 7 } })
+end
+
 T["_find_in_line()"]["checks no boundary at an end that is punctuation"] = function()
   eq(child.lua_get([[focus._find_in_line("a->b", "->")]]), { { 1, 3 } })
 end
@@ -268,8 +284,8 @@ end
 
 T["define_highlights()"] = MiniTest.new_set()
 
-local function get_hl(name)
-  return child.lua_get("vim.api.nvim_get_hl(0, { name = ... })", { name })
+local function get_hl(name, link)
+  return child.api.nvim_get_hl(0, { name = name, link = link })
 end
 
 T["define_highlights()"]["computes the line background and copies CursorLine's cterm colours"] = function()
@@ -278,16 +294,38 @@ T["define_highlights()"]["computes the line background and copies CursorLine's c
     vim.api.nvim_set_hl(0, "CursorLine", { bg = "#1a1a1a", ctermbg = 236 })
     focus.define_highlights()
   ]])
-  local hl = get_hl("ReadWithAiFocusLine")
-  eq({ hl.bg, hl.ctermbg, hl.link }, { 0x2e2e2e, 236, nil })
+  local hl = get_hl("ReadWithAiFocusLine", false)
+  eq({ hl.bg, hl.ctermbg }, { 0x2e2e2e, 236 })
 end
 
 T["define_highlights()"]["links to CursorLine when Normal has no background"] = function()
   child.lua([[
     vim.api.nvim_set_hl(0, "Normal", { fg = "#ffffff" })
     focus.define_highlights()
+    vim.api.nvim_set_hl(0, "CursorLine", { bg = "#445566" })
   ]])
-  eq(get_hl("ReadWithAiFocusLine").link, "CursorLine")
+  eq(get_hl("ReadWithAiFocusLine", false), get_hl("CursorLine", false))
+end
+
+T["define_highlights()"]["recomputes the line colour when Normal changes"] = function()
+  child.lua([[
+    vim.api.nvim_set_hl(0, "Normal", { bg = "#ffffff" })
+    focus.define_highlights()
+    vim.api.nvim_set_hl(0, "Normal", { bg = "#000000" })
+    vim.api.nvim_set_hl(0, "CursorLine", { bg = "#333333" })
+    focus.define_highlights()
+  ]])
+  eq(get_hl("ReadWithAiFocusLine", false).bg, 0x1a1a1a)
+end
+
+T["define_highlights()"]["keeps a user override when Normal changes"] = function()
+  child.lua([[
+    focus.define_highlights()
+    vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", { bg = "#112233" })
+    vim.api.nvim_set_hl(0, "Normal", { bg = "#000000" })
+    focus.define_highlights()
+  ]])
+  eq(get_hl("ReadWithAiFocusLine", false).bg, 0x112233)
 end
 
 T["define_highlights()"]["gives the symbol GUI and cterm colours"] = function()
@@ -303,7 +341,7 @@ T["define_highlights()"]["keeps the user's own colours"] = function()
     vim.api.nvim_set_hl(0, "ReadWithAiFocusWord", { link = "Search" })
     focus.define_highlights()
   ]])
-  eq(get_hl("ReadWithAiFocusLine").bg, 0x112233)
+  eq(get_hl("ReadWithAiFocusLine", false).bg, 0x112233)
   eq(get_hl("ReadWithAiFocusWord").link, "Search")
 end
 
@@ -541,6 +579,30 @@ T["_show()"]["puts the cursor on a symbol that 'scrolloff' leaves room for"] = f
   eq(got[1] <= 50 and child.fn.line("w$") >= last, true)
 end
 
+T["_show()"]["uses the range start when 'scrolloff' rules out the symbol"] = function()
+  fill_buffer(120)
+  child.api.nvim_buf_set_lines(0, 0, 1, false, { "  first" })
+  child.api.nvim_win_set_cursor(0, { 100, 0 })
+  child.o.scrolloff = 8
+  -- At the top of the buffer the cursor needs no context above it.
+  child.lua("local last = ...; focus._show(0, 1, last, { last, 0, 4 })", { win_height() })
+  child.cmd("redraw")
+  eq(child.api.nvim_win_get_cursor(0), { 1, 2 })
+end
+
+T["_show()"]["shows the whole range when the middle falls on a wrapped line"] = function()
+  fill_buffer(120)
+  child.o.columns = 80
+  child.o.scrolloff = 8
+  child.api.nvim_buf_set_lines(0, 56, 57, false, { ("x"):rep(300) })
+  child.cmd("redraw")
+  -- Line 57 occupies four rows, leaving three fewer buffer lines in the window.
+  local last = 50 + win_height() - 1 - 3
+  child.lua("focus._show(0, 50, ...)", { last })
+  child.cmd("redraw")
+  eq({ child.fn.line("w0"), child.fn.line("w$") }, { 50, last })
+end
+
 T["_show()"]["shows all of a range that fits whatever 'scrolloff' is"] = function()
   fill_buffer(200)
   local last = 50 + win_height() - 2
@@ -767,6 +829,13 @@ T["apply()"]["follows the first range and its first word even when another range
   eq(got[1] <= 50 and child.fn.line("w$") >= 52, true)
 end
 
+T["apply()"]["leaves a fold over the second range closed"] = function()
+  fill_buffer(100)
+  child.cmd("set foldmethod=manual | 5,8fold")
+  child.lua("focus.apply(0, { { start = 50 }, { start = 6 } })")
+  eq(child.fn.foldclosed(6), 5)
+end
+
 T["apply()"]["targets another window's buffer without moving the current cursor"] = function()
   fill_buffer(100)
   local target = child.api.nvim_get_current_win()
@@ -783,7 +852,7 @@ end
 
 T["apply()"]["defines both highlight groups without setup()"] = function()
   child.lua("focus.apply(0, { { start = 1 } })")
-  eq(next(get_hl("ReadWithAiFocusLine")) ~= nil, true)
+  eq(next(get_hl("ReadWithAiFocusLine", false)) ~= nil, true)
   eq(next(get_hl("ReadWithAiFocusWord")) ~= nil, true)
 end
 

@@ -13,16 +13,17 @@ local defaults = {}
 
 M.config = vim.deepcopy(defaults)
 
---- Defines the highlight groups now and again after every :colorscheme, which
---- clears them and changes the colours they are computed from.
+--- Refresh the colours on background changes even without a colorscheme,
+--- when changing 'background' does not fire ColorScheme.
 local function setup_highlights()
   local focus = require("read_with_ai.core.focus")
   focus.define_highlights()
-  vim.api.nvim_create_autocmd("ColorScheme", {
-    group = vim.api.nvim_create_augroup("read_with_ai_highlights", { clear = true }),
-    callback = function()
-      focus.define_highlights()
-    end,
+  local group = vim.api.nvim_create_augroup("read_with_ai_highlights", { clear = true })
+  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = focus.define_highlights })
+  vim.api.nvim_create_autocmd("OptionSet", {
+    group = group,
+    pattern = "background",
+    callback = focus.define_highlights,
   })
 end
 
