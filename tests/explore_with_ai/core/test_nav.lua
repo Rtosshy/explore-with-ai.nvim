@@ -72,4 +72,34 @@ T["function_range includes fifteen lines on either side without a parser"] = fun
   eq(child.lua_get("{nav.function_range(0,20,0)}"), { 5, 35 })
 end
 
+T["overlapping ranges count each match only once"] = function()
+  child.lua([[
+    ranges={{start=1,["end"]=2},{start=2,["end"]=3}}
+    lines={"", "f f", "f"}
+  ]])
+  eq(child.lua_get([[nav.find_symbol(lines,ranges,"f",3)]]), { 3, 0, 1 })
+end
+
+T["overlapping ranges report the distinct match count on a miss"] = function()
+  child.lua([[_,found=nav.find_symbol({"f"},{{start=1},{start=1}},"f",2)]])
+  eq(child.lua_get("found"), 1)
+end
+
+local c_function = [[
+  vim.bo.filetype="c"
+  vim.api.nvim_buf_set_lines(0,0,-1,false,{
+    "int x;", "int *lookup(void) {", "  return &x;", "}", "int y;"
+  })
+]]
+
+T["function_range follows a C pointer declarator"] = function()
+  child.lua(c_function)
+  eq(child.lua_get("{nav.function_range(0,2,5)}"), { 2, 4 })
+end
+
+T["enclosing_function extracts the C name without the signature"] = function()
+  child.lua(c_function)
+  eq(child.lua_get("nav.enclosing_function(0,3,3)"), "lookup")
+end
+
 return T

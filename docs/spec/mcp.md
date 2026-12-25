@@ -129,6 +129,7 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 ```json
 { "file": "string", "line": "integer?", "symbol": "string?" }
 ```
+- `symbol` は、カーソルを置く語。`line` があればその行、なければファイルの全体から、最初に見つかったものを使う。
 - dispatch：`open`
 
 ### `nvim_focus` — 説明する場所を示す
@@ -157,11 +158,11 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 ```json
 { "symbol": "string", "line": "integer?", "occurrence": "integer?" }
 ```
-- `line` を省略すると、現在のフォーカス範囲から `symbol` を探す。
+- `line` を省略すると、現在のフォーカス範囲から `symbol` を探す。フォーカスがなければカーソルの行。
 - dispatch：`step_in`
 - 結果の例
   ```
-  → fmt/print.go:295 func Fprintln (depth 1)
+  → fmt/print.go:295 (Fprintln), depth 1
   295│func Fprintln(w io.Writer, a ...any) (n int, err error) {
   296│	p := newPrinter()
   ...
@@ -174,6 +175,16 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 
 - 引数：なし
 - dispatch：`step_out`
+- 結果：`← fmt/print.go:307 (func Println), depth 0` と、戻したフォーカスの範囲
+
+### `nvim_references` — 参照の一覧
+
+```json
+{ "symbol": "string", "line": "integer?", "occurrence": "integer?" }
+```
+- 位置の決め方は `nvim_step_in` と同じ。表示は変えない。
+- dispatch：`references`
+- 結果：件数と、`file:line` とその行の中身の一覧。100 件まで。
 
 ### `nvim_expand` — 呼び出し先をその場に展開する
 

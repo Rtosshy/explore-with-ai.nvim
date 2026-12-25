@@ -402,6 +402,21 @@ T["a redirected BufEnter rolls back the view creation"] = function()
   eq(child.lua_get("{res.ok,vim.deep_equal(before,snapshot())}"), { false, true })
 end
 
+T["a pinned window refuses to open or close the view"] = function()
+  child.lua([[vim.wo.winfixbuf=true; before=snapshot(); res=rpc.dispatch("expand",{symbol="foo"})]])
+  eq(child.lua_get("res.error.code"), "WINDOW_FIXED")
+  eq(child.lua_get("vim.deep_equal(before,snapshot())"), true)
+  child.lua([[vim.wo.winfixbuf=false; expand(); vim.wo.winfixbuf=true]])
+  eq(child.lua_get("rpc.dispatch('close_view',{}).error.code"), "WINDOW_FIXED")
+  eq(child.lua_get("a.nvim_get_current_buf()==state.view.buf"), true)
+end
+
+T["expand does not change the screen after the caller gave up"] = function()
+  child.lua([[before=snapshot(); res=rpc.dispatch("expand",{symbol="foo"},0)]])
+  eq(child.lua_get("res.error.code"), "LSP_TIMEOUT")
+  eq(child.lua_get("vim.deep_equal(before,snapshot())"), true)
+end
+
 T["view operations stay in the pinned window"] = function()
   child.lua([[
     api.get_location({})

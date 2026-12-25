@@ -2,6 +2,7 @@
 local M = {}
 
 local api = vim.api
+local utf8 = require("explore_with_ai.core.text").utf8
 
 ---@class explore_with_ai.core.view.Row
 ---@field buf integer
@@ -163,20 +164,17 @@ function M.page(view, file, start)
     local id = M.id(row)
     if row.header then
       local exp = view.expansions[id]
-      table.insert(
-        expansions,
-        {
-          id = id,
-          parent = exp.parent,
-          depth = exp.depth,
-          symbol = exp.symbol,
-          file = exp.file,
-          line = exp.line,
-        }
-      )
+      table.insert(expansions, {
+        id = id,
+        parent = exp.parent,
+        depth = exp.depth,
+        symbol = exp.symbol,
+        file = exp.file,
+        line = exp.line,
+      })
     end
     if i >= start and i < start + 500 then
-      table.insert(rows, { id = id, line = row.lnum, text = row.text })
+      table.insert(rows, { id = id, line = row.lnum, text = utf8(row.text) })
     end
   end
   return {
@@ -196,7 +194,7 @@ function M.result(v, exp)
   local lines = {}
   for _, row in ipairs(v.rows) do
     if M.id(row) == exp.id then
-      table.insert(lines, row.text)
+      table.insert(lines, utf8(row.text))
       if #lines == 500 then
         break
       end

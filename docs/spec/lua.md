@@ -9,7 +9,7 @@ MCP から呼ばれる入口は `rpc.dispatch` だけ（[README.md](README.md) �
 ```
 lua/explore_with_ai/
 ├── init.lua          # setup()：ハイライト定義・autocmd・registry の開始・ユーザーコマンド
-├── rpc.lua           # L3: dispatch(method, params)・hello・エラーの形をそろえる
+├── rpc.lua           # L3: dispatch(method, params, remaining_ms?)・hello・エラーの形をそろえる
 ├── api.lua           # L2: 公開 API（MCP ツールと 1 対 1）
 ├── errors.lua        # raise(code, message, data)：意図したエラーを投げる
 ├── state.lua         # 状態（AI が操作するウィンドウ・ジャンプ履歴・フォーカス・解説）
@@ -18,6 +18,7 @@ lua/explore_with_ai/
     ├── focus.lua     # フォーカスのハイライト・スクロール位置
     ├── annot.lua     # 解説（virt_lines）の追加・更新・削除・再描画
     ├── layout.lua    # 折り返し・表示幅の計算（純粋関数）
+    ├── text.lua      # ファイルを開いたときと同じ読み方（文字コード・改行）
     ├── stack.lua     # step_in の呼び出し位置・表示・フォーカスを控えて、戻す
     ├── view.lua      # 展開ビュー（行のリスト・展開・閉じる・描き直し・位置の変換）
     └── registry.lua  # ソケット情報の書き出し（servers/<pid>.json）
@@ -56,18 +57,18 @@ lua/explore_with_ai/
 
 - `state.win` のカーソルの位置。`line` は 1 始まり、`col` は 1 始まりのバイト位置。`word` はカーソル下の単語。
 - `symbol`：位置を囲む関数の名前。treesitter で親のノードをたどり、関数のノードの `name` から取る。パーサーがない・関数の外・名前がないときは入れない。
-- `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。
-- `annotations`：すべてのバッファの解説の数。`depth` は、作るフェーズまでは `0`。
+- `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。範囲はバッファの編集（`nvim_buf_attach` の `on_lines`）に合わせて更新するので、上に行が増減しても今の行番号になる。行を同じ数の行で置き換えた（`gcc` など）ときは動かない。範囲の行がすべて消えたら、残っているいちばん近い行になる。undo すれば元の範囲に戻る。
+- `annotations`：すべてのバッファの解説の数。`depth`：`step_in` のスタックの深さ。
 
 ### `read_range(file?, start, end)`
 
 戻り値：`{ file, start, end, lines, total, next? }`
 
-- `file` を省略すると `state.win` のバッファ。読み込み済みのバッファがあれば、その内容（保存していない変更も含む）を返す。なければファイルから直接読み、バッファは作らない。
+- `file` を省略すると `state.win` のバッファ。読み込み済みのバッファがあれば、その内容（保存していない変更も含む）を返す。なければファイルから直接読み、バッファは作らない。文字コードは、開いたときと同じ結果になるように `fileencodings` の順に試して UTF-8 に変換する（どれにも合わなければ latin1）。UTF-8 として正しくないバイトが残るときは、RPC で送れるように `�` に置き換えて返す。
 - `start` が最後の行（`total`）より後ろなら `INVALID_ARGS`。`end` が後ろなら最後の行までに縮める。
 - 一度に返すのは **500 行** まで。それより長ければ先頭の 500 行だけを返し、続きの最初の行番号を `next` に入れる。エラーにすると AI が範囲を決め直してもう一度呼ぶことになるため。
 
-### `open(file, line?)`
+### `open(file, line?, symbol?)`
 
 1. すでに読み込まれているバッファがあれば、それを使う（まだ保存していない新しいファイルも含む）。なければディスクを見て、ファイルがなければ `FILE_NOT_FOUND`（ディレクトリも同じ）。`line` がファイルの中かを確かめる。ここまでは画面を変えない。
    - `:edit` は使わない。同じファイルを開いているときに読み直しが起き、未保存の変更があると失敗するため。
@@ -75,22 +76,24 @@ lua/explore_with_ai/
    - 読み込みは `state.win` の中で行う。ユーザーの `FileType` / `BufReadPost` の autocmd が、ウィンドウの設定や前回のカーソル位置の復元をするため。画面の外で読み込むと、それが効かない。
    - 確認の画面が出ると、ユーザーが答えるまで RPC が止まるので、出ないようにする。
      - 異常終了した nvim のスワップファイルが残っている：読み取り専用で開く。
-     - 開いた後に、ディスク上のファイルが変わっている：行を確かめる前に `:checktime` で確認を済ませる。未保存の変更があれば、バッファの内容を残す。なければ、ユーザーの `autoread` に従う。
+     - 開いた後に、ディスク上のファイルが変わっている：行を確かめる前に `:checktime` で確認を済ませる。未保存の変更があれば、バッファの内容を残し、`vim.notify` でユーザーに知らせる。なければ、ユーザーの `autoread` に従う。
+   - `state.win` に `winfixbuf` が付いていて、別のファイルを表示することになるなら、何も変えずに `WINDOW_FIXED` を返す。
    - ユーザーの autocmd がエラーを出しても、読み込みと表示ができていれば成功とする。
 3. `line` があれば、カーソルをその行の最初の空白でない文字に置き、`focus` と同じ処理でその行をハイライトする。なければ、カーソルは nvim が覚えている位置のままにし、前のフォーカスを消す。
 4. 戻り値：`{ file, line, col, symbol? }`（`get_location` と同じ意味）
 
-- `col` の引数は作らない。同じ行の中での位置合わせは `symbol` で行う（Phase 3）。
+- `symbol` があれば、`line` の行（なければファイルの全体）で最初に見つかったところにカーソルを置き、その行をハイライトする。探し方は `focus` と同じ。なければ `SYMBOL_NOT_FOUND` で、画面は変えない。
+- `col` の引数は作らない。同じ行の中での位置合わせは `symbol` で行う。
 
 ### `step_in({ symbol, line?, occurrence? })`
 
-1. **呼び出しの位置を決める**：`line` があればその行、なければ現在のフォーカス範囲（`state.win` のバッファにあるものだけ。順に）から `symbol` を探す。フォーカスもなければカーソルの行を使う。`occurrence` は、探す範囲の全体で上から何番目か（1 始まり、省略すると 1）。探し方は `focus` の `symbol` と同じ。なければ `SYMBOL_NOT_FOUND`。
+1. **呼び出しの位置を決める**：`line` があればその行、なければ現在のフォーカス範囲（`state.win` のバッファにあるものだけ。順に）から `symbol` を探す。フォーカスもなければカーソルの行を使う。`occurrence` は、探す範囲の全体で上から何番目か（1 始まり、省略すると 1）。範囲が重なっていても、同じところは 1 回だけ数える。探し方は `focus` の `symbol` と同じ。なければ `SYMBOL_NOT_FOUND`。
 2. `client:request_sync("textDocument/definition", params, timeout, buf)` で定義の位置を **同期で** 取得する（RPC の中から呼んでも動くことを確認済み）。
    - 使うクライアントは、`textDocument/definition` に対応している最初のもの（id 順）。なければ `NO_LSP`。
    - 位置は、バッファの行のテキストから `vim.str_utfindex` でクライアントの `offset_encoding` に変換する。カーソルは動かさない。
    - `vim.lsp.buf.definition()` は非同期で結果を返さないので使わない。
    - `Location` / `Location[]` / `LocationLink[]` を同じ形 `{ path, line, col }` にそろえる。`LocationLink` は `targetSelectionRange` を使う。同じ位置の重複は 1 つにする。`file://` 以外の URI は候補から外す。
-   - 時間切れは `LSP_TIMEOUT`、LSP のエラーは `INTERNAL`（メッセージに LSP の文言を入れる）。
+   - 時間切れは `LSP_TIMEOUT`、LSP のエラーと、待っている間に LSP が止まったときは `INTERNAL`（メッセージに LSP の文言を入れる）。
 3. 0 件なら `NO_DEFINITION`。2 件以上なら `AMBIGUOUS` で、`data.candidates = { { file, line, text } }` に全部入れて返す（`text` はその行の中身）。どちらも移動しない。
 4. 呼び出しの位置とフォーカスを `state.stack` に積み、`open` と同じ処理で定義のファイルを表示する。定義がいま表示している関数自身でも同じように積む。
 5. 定義の範囲を `nav.function_range(buf, line, col)` で決め、`focus` する。カーソルは定義の名前に置く。
@@ -99,11 +102,11 @@ lua/explore_with_ai/
 - 失敗したら、画面・フォーカス・スタックのどれも変えない。
 - 開いたバッファは、`open` と同じく一覧（`:ls`）に残し、`step_out` しても閉じない（ユーザーが後で見返せるように）。
 - ユーザーのジャンプリストには、`open` と同じく移動する前の位置を 1 つ残す。
-- LSP の待ち時間は `setup({ lsp_timeout_ms = 5000 })`。既定の 5 秒は、MCP の上限（10 秒）より短くするため。`setup()` なしでも 5 秒。
+- LSP の待ち時間は `setup({ lsp_timeout_ms = 5000 })`。MCP の上限（10 秒）より長く待つと、AI がエラーを受け取った後に画面が動いてしまうので、8 秒より長い値は 8 秒として扱う。MCP が残り時間を渡してきたら、それより短くする。画面を変える直前にも確かめ、過ぎていたら `LSP_TIMEOUT` にして何も変えない。`setup()` なしでも 5 秒。
 
 ### `step_out()`
 
-1. `state.stack` のいちばん上を取り出し、そのバッファを `state.win` に表示して、カーソル・スクロール位置・フォーカスを戻す。
+1. `state.stack` のいちばん上を取り出し、そのバッファを `state.win` に表示して、カーソル・スクロール位置・フォーカスを戻す。ディスク上のファイルが変わっていたときの扱いは `open` と同じ。
 2. スタックが空なら `STACK_EMPTY`。戻り先のバッファがアンロードされていたら、同じファイルを開き直す。ファイルもなくなっていたら、その段を捨てて `FILE_NOT_FOUND` を返す（次の `step_out` で、その下の段に戻れる）。
 3. 積んだ後に編集されて行がずれても戻れるように、位置とフォーカスは extmark（名前空間 `explore_with_ai_stack`）で追う。
 4. 戻り値：`{ file, line, col, symbol?, depth, focus? }`（`depth` は残りの深さ、`focus` は `get_location` と同じ形）
@@ -116,13 +119,13 @@ lua/explore_with_ai/
 ### `nav` の部品
 
 - `definition(buf, line, col, timeout_ms)` / `references(...)`：`line` は 1 始まり、`col` は 0 始まりのバイト位置。戻り値は `{ path, line, col }[]`。失敗は `errors.raise` で投げる。
-- `function_range(buf, line, col)`：位置を囲む、いちばん内側の **名前のある** 関数の `start, end`（1 始まり）。関数の外でも、型・変数・定数の宣言の中なら、その宣言の範囲（Go の `type_declaration` など、ファイルの直下にあるノード）。パーサーがなければ前後 15 行（バッファの中に収める）。
+- `function_range(buf, line, col)`：位置を囲む、いちばん内側の **名前のある** 関数の `start, end`（1 始まり）。関数の外でも、型・変数・定数の宣言の中なら、その宣言の範囲（Go の `type_declaration` など、ファイルの直下にあるノード）。C / C++・Python・Rust・JavaScript / TypeScript のノード名も入れてあるが、確かめたのは Go・Lua・C だけ。パーサーがなければ前後 15 行（バッファの中に収める）。
 
 ### `focus(ranges)`
 
 `ranges` は `{ start, end?, symbol?, occurrence? }` のリスト（1 始まり、`end` を省略すると `start` と同じ行）。最初の範囲を「主役」として扱う。
 
-**api と core の分担**：引数のチェック（行番号がバッファの中か、`start <= end` か）と、エラーコード（`INVALID_ARGS` / `SYMBOL_NOT_FOUND`）を作るのは `api`。`core/focus.lua` は正しい値が来る前提で描き、状態を持たない。`state.current` を書くのは `api`。
+**api と core の分担**：引数のチェック（行番号がバッファの中か、`start <= end` か）と、エラーコード（`INVALID_ARGS` / `SYMBOL_NOT_FOUND`）を作るのは `api`。`core/focus.lua` は正しい値が来る前提で描く。編集に合わせて範囲を更新するので、`state.current` は `core/focus.lua` が書く。
 
 1. **単語を探す**（何か描く前に全部探す）。範囲ごとに、範囲の中の行から `symbol` を探す。
    - 文字列としてそのまま探す（正規表現にしない）。大文字と小文字は区別する。
@@ -354,8 +357,9 @@ view = {
 ```lua
 state = {
   win = nil,             -- AI が操作するウィンドウ
-  stack = {},            -- step_in の履歴: { buf, path, mark, topline, focus = { { first, last, words } } }。位置は extmark の id
-  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } } }
+  stack = {},            -- step_in の履歴: { buf, path, mark, topline, view, positions, focus = { { first, last, words } } }。位置は extmark の id、positions はその控え
+  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } }, lines, history }。lines は行のハイライトの extmark の id、history は undo で範囲を戻すための控え
+  focus_attached = {},   -- buf -> 編集の通知を受け取っているか
   annotations = {},      -- id -> { buf, extmark_id, text, position }
   next_annotation = 1,   -- 次の解説の id
   hidden = false,        -- 解説を隠しているか

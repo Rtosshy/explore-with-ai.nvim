@@ -59,9 +59,13 @@ func lineRange(value any) string {
 }
 
 func position(result map[string]any) string {
+	return symbolPosition(result, "func ")
+}
+
+func symbolPosition(result map[string]any, prefix string) string {
 	text := fmt.Sprintf("%s:%d", filename(result["file"]), integer(result["line"]))
 	if symbol := str(result["symbol"]); symbol != "" {
-		text += " (func " + symbol + ")"
+		text += " (" + prefix + symbol + ")"
 	}
 	return text
 }
@@ -96,9 +100,9 @@ func focusSummary(result map[string]any) string {
 }
 
 // Read renders the result of read_range.
-func Read(_, result map[string]any) string {
+func Read(args, result map[string]any) string {
 	return fmt.Sprintf("%s:%s of %d\n%s", filename(result["file"]), lineRange(result),
-		integer(result["total"]), codeExcerpt(result))
+		integer(result["total"]), codeExcerpt(result, integer(args["end"])))
 }
 
 func numberedLines(result map[string]any) string {
@@ -109,17 +113,23 @@ func numberedLines(result map[string]any) string {
 	return Code(integer(result["start"]), lines)
 }
 
-func codeExcerpt(result map[string]any) string {
+func codeExcerpt(result map[string]any, end int) string {
 	text := numberedLines(result)
 	if next := integer(result["next"]); next > 0 {
-		text += fmt.Sprintf("\ncut here: call nvim_read with start = %d for the rest", next)
+		if end < next {
+			end = next + 499
+		}
+		if total := integer(result["total"]); total >= next {
+			end = min(end, total)
+		}
+		text += fmt.Sprintf("\ncut here: call nvim_read with start = %d and end = %d", next, min(end, next+499))
 	}
 	return text
 }
 
 // StepIn shows the destination and the definition around it.
 func StepIn(_, result map[string]any) string {
-	return fmt.Sprintf("→ %s, depth %d\n%s", position(result), integer(result["depth"]), codeExcerpt(result))
+	return fmt.Sprintf("→ %s, depth %d\n%s", symbolPosition(result, ""), integer(result["depth"]), codeExcerpt(result, 0))
 }
 
 // StepOut shows the restored location and focus.

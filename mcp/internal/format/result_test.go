@@ -43,7 +43,7 @@ func TestRead(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 	result["next"] = int64(11)
-	if got := Read(nil, result); got != want+"\ncut here: call nvim_read with start = 11 for the rest" {
+	if got := Read(fields{"end": 17.0}, result); got != want+"\ncut here: call nvim_read with start = 11 and end = 17" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -152,10 +152,18 @@ func TestClear(t *testing.T) {
 	}
 }
 
+func TestStepInTypeDefinition(t *testing.T) {
+	got := StepIn(nil, fields{"file": "a.go", "line": int64(1), "symbol": "User",
+		"start": int64(1), "lines": []any{"type User struct{}"}})
+	if got != "→ a.go:1 (User), depth 0\n1│type User struct{}" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStepInTruncatedRange(t *testing.T) {
 	got := StepIn(nil, fields{"file": "a.go", "line": int64(10), "depth": uint64(2),
-		"start": int64(9), "lines": []any{"// f", "func f() {"}, "next": int64(11)})
-	const want = "→ a.go:10, depth 2\n 9│// f\n10│func f() {\ncut here: call nvim_read with start = 11 for the rest"
+		"start": int64(9), "total": int64(900), "lines": []any{"// f", "func f() {"}, "next": int64(11)})
+	const want = "→ a.go:10, depth 2\n 9│// f\n10│func f() {\ncut here: call nvim_read with start = 11 and end = 510"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}

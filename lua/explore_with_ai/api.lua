@@ -7,6 +7,7 @@ local errors = require("explore_with_ai.errors")
 local nav = require("explore_with_ai.core.nav")
 local stack = require("explore_with_ai.core.stack")
 local state = require("explore_with_ai.state")
+local text = require("explore_with_ai.core.text")
 
 local view = require("explore_with_ai.core.view")
 local window = require("explore_with_ai.view_api")
@@ -121,11 +122,12 @@ end
 local function position(win)
   local buf = nvim.nvim_win_get_buf(win)
   local cursor = nvim.nvim_win_get_cursor(win)
+  local symbol = nav.enclosing_function(buf, cursor[1], cursor[2])
   return {
     file = filename(buf),
     line = cursor[1],
     col = cursor[2] + 1,
-    symbol = nav.enclosing_function(buf, cursor[1], cursor[2]),
+    symbol = symbol and text.utf8(symbol),
   }
 end
 
@@ -136,8 +138,13 @@ local function current_focus()
     return nil
   end
   local ranges = {}
-  for i, range in ipairs(current.ranges) do
-    ranges[i] = { start = range.start, ["end"] = range["end"] }
+  local focus = require("explore_with_ai.core.focus")
+  for i in ipairs(current.ranges) do
+    ranges[i] = focus.range_at(current.buf, i)
+    if not ranges[i] then
+      state.current = nil
+      return nil
+    end
   end
   return { file = filename(current.buf), ranges = ranges }
 end
@@ -184,7 +191,7 @@ function M.get_location(params)
     -- expand() raises E348 on an empty line.
     local ok, word = pcall(vim.fn.expand, "<cword>")
     if ok and word ~= "" then
-      return word
+      return text.utf8(word)
     end
   end)
   result.focus = current_focus()
@@ -202,10 +209,6 @@ local function read_file(path)
   local lines = nav.file_lines(path)
   if not lines then
     unreadable(path)
-  end
-  -- An empty buffer still has one addressable line.
-  if #lines == 0 then
-    lines[1] = ""
   end
   return lines
 end
@@ -244,6 +247,11 @@ function M.read_range(params)
       or vim.list_slice(lines, first, finish),
     next = finish < last and finish + 1 or nil,
   }
+  if buf then
+    for i, line in ipairs(result.lines) do
+      result.lines[i] = text.utf8(line)
+    end
+  end
   state.win = win
   return result
 end
@@ -294,7 +302,6 @@ end
 local function apply(win, ranges)
   local result = assert(require("explore_with_ai.core.focus").apply(win, ranges))
   local buf = nvim.nvim_win_get_buf(win)
-  state.current = { buf = buf, ranges = result.ranges }
   state.win = win
   return { file = filename(buf), ranges = result.ranges }
 end
@@ -309,7 +316,6 @@ end
 
 local function drop_focus()
   require("explore_with_ai.core.focus").clear()
-  state.current = nil
 end
 
 local function clear(win)
@@ -333,6 +339,17 @@ local function settle_disk_change(buf)
     buffer = buf,
     callback = function()
       vim.v.fcs_choice = ""
+      if vim.v.fcs_reason == "conflict" then
+        local file = vim.fs.basename(nvim.nvim_buf_get_name(buf))
+        vim.schedule(function()
+          local text = file .. " changed on disk. Kept unsaved changes."
+          -- A message that needs a second line would make Neovim wait for Enter.
+          if vim.fn.strdisplaywidth(text) > vim.v.echospace then
+            text = vim.fn.strcharpart("A file changed on disk.", 0, vim.v.echospace)
+          end
+          vim.notify(text, vim.log.levels.WARN)
+        end)
+      end
     end,
   })
   -- An error from a user's autocmd does not matter here: the buffer stays usable.
@@ -359,7 +376,7 @@ end
 -- Shows `buf` in the current window, loading it there if needed: a user's
 -- FileType and BufReadPost autocmds set window options and restore the cursor,
 -- which would be lost if the file were loaded anywhere else.
-local function show_buffer(buf)
+local function show_buffer(buf, restoring)
   local old = nvim.nvim_get_current_buf()
   if old == buf then
     vim.cmd("normal! m'")
@@ -373,13 +390,28 @@ local function show_buffer(buf)
     vim.bo[old].bufhidden = "hide"
   end
   -- :buffer records the jump. :hide preserves edits even with 'nohidden'.
-  local ok, err = with_swap_choice(vim.cmd, "silent hide buffer " .. buf)
+  local modifiers = restoring and "noautocmd keepjumps " or ""
+  local ok, err = with_swap_choice(vim.cmd, modifiers .. "silent hide buffer " .. buf)
   if protect and nvim.nvim_buf_is_valid(old) then
     vim.bo[old].bufhidden = hidden
   end
   -- A user's autocmd can raise after the buffer is shown, so judge by the outcome.
   if nvim.nvim_get_current_buf() ~= buf or not nvim.nvim_buf_is_loaded(buf) then
     error(ok and "Neovim did not show buffer " .. buf or err, 0)
+  end
+end
+
+-- Refuse before anything is loaded or changed.
+local function check_pinned(win, buf)
+  local shown = nvim.nvim_win_get_buf(win)
+  if shown ~= buf and vim.wo[win].winfixbuf then
+    local file = filename(shown)
+    errors.raise(
+      "WINDOW_FIXED",
+      ("Window is pinned to %s. Close that window or unset 'winfixbuf'."):format(
+        file ~= "" and file or "[No Name]"
+      )
+    )
   end
 end
 
@@ -438,6 +470,7 @@ function M.open(params)
     check_symbol("symbol", symbol)
   end
   local win = target()
+  check_pinned(win, nav.loaded_buffer(path))
   local buf, lines, total = prepare(path, line)
   local col
   if symbol then
@@ -456,7 +489,26 @@ function M.open(params)
   return position(win)
 end
 
-local function call_site(win, params)
+-- Leave time for loading and rendering before MCP's 10-second deadline.
+local MAX_LSP_TIMEOUT_MS = 8000
+
+local function lsp_timeout(deadline)
+  local timeout = integer("lsp_timeout_ms", require("explore_with_ai").config.lsp_timeout_ms)
+  if deadline then
+    local remaining = math.floor((deadline - vim.uv.hrtime()) / 1e6)
+    timeout = math.min(timeout, math.max(1, remaining - 1000))
+  end
+  return math.min(timeout, MAX_LSP_TIMEOUT_MS)
+end
+
+-- The AI already got an error, so the screen must stay as it is.
+local function check_deadline(deadline)
+  if deadline and vim.uv.hrtime() >= deadline then
+    errors.raise("LSP_TIMEOUT", "Definition lookup exceeded the RPC deadline")
+  end
+end
+
+local function call_site(win, params, deadline)
   local buf = nvim.nvim_win_get_buf(win)
   check_symbol("symbol", params.symbol)
   local occurrence = optional(params.occurrence)
@@ -473,7 +525,7 @@ local function call_site(win, params)
     line = nvim.nvim_win_get_cursor(win)[1]
   end
   local row, col = find(buf, ranges or { { start = line } }, params.symbol, occurrence or 1)
-  return buf, row, col, integer("lsp_timeout_ms", require("explore_with_ai").config.lsp_timeout_ms)
+  return buf, row, col, lsp_timeout(deadline)
 end
 
 local function snippets(items, texts)
@@ -485,28 +537,45 @@ local function snippets(items, texts)
 end
 
 ---@param params table
+---@param deadline? number Monotonic time in nanoseconds.
 ---@return table
-function M.references(params)
+function M.references(params, deadline)
   guard_view()
   local win = target()
-  local items, texts = nav.references(call_site(win, params))
-  local refs = snippets(items, texts)
-  table.sort(refs, function(a, b)
-    if a.file == b.file then
-      return a.line < b.line
-    end
-    return a.file < b.file
-  end)
+  local buf, line, col, timeout = call_site(win, params, deadline)
+  local items, texts, total = nav.references(buf, line, col, timeout, display)
   state.win = win
-  return { references = vim.list_slice(refs, 1, 100), total = #items }
+  return { references = snippets(items, texts), total = total }
+end
+
+local hide_commands = { wipe = "bwipeout", delete = "bdelete", unload = "bunload" }
+
+-- Defer destructive policies until the caller is no longer needed for rollback.
+local function protect_caller(buf)
+  local hidden = vim.bo[buf].bufhidden
+  if hide_commands[hidden] then
+    vim.bo[buf].bufhidden = "hide"
+    return hidden
+  end
+end
+
+local function restore_policy(buf, hidden, success)
+  if not hidden or not nvim.nvim_buf_is_valid(buf) then
+    return
+  end
+  vim.bo[buf].bufhidden = hidden
+  if success and not vim.bo[buf].modified and #vim.fn.win_findbuf(buf) == 0 then
+    vim.cmd("silent " .. hide_commands[hidden] .. " " .. buf)
+  end
 end
 
 ---@param params table
+---@param deadline? number Monotonic time in nanoseconds.
 ---@return table
-function M.step_in(params)
+function M.step_in(params, deadline)
   guard_view()
   local win = target()
-  local buf, line, col, timeout = call_site(win, params)
+  local buf, line, col, timeout = call_site(win, params, deadline)
   local tick = nvim.nvim_buf_get_changedtick(buf)
   local items, texts = nav.definition(buf, line, col, timeout)
   if #items == 0 then
@@ -519,27 +588,60 @@ function M.step_in(params)
     )
   end
   local dest = items[1]
+  check_pinned(win, nav.loaded_buffer(dest.path))
   local target_buf = prepare(dest.path, dest.line)
   -- request_sync processes events while waiting.
   if nvim.nvim_win_get_buf(win) ~= buf or nvim.nvim_buf_get_changedtick(buf) ~= tick then
-    errors.raise("INTERNAL", "Caller changed during definition lookup")
+    errors.raise("INTERNAL", "Caller changed during definition lookup. Call nvim_step_in again.")
   end
-  local frame = stack.capture(win, line, col, state.current)
-  local ok, shown = pcall(show, win, target_buf, dest.path)
-  if not ok then
-    stack.release(frame)
-    error(shown, 0)
+  check_deadline(deadline)
+  local current, previous_win = state.current, state.win
+  local frame = stack.capture(win, line, col, current)
+  local hidden
+  local ok, result = pcall(function()
+    if target_buf ~= buf then
+      hidden = protect_caller(buf)
+    end
+    local shown = show(win, target_buf, dest.path)
+    table.insert(state.stack, frame)
+    local row = math.min(dest.line, nvim.nvim_buf_line_count(shown))
+    local first, last = nav.function_range(shown, row, dest.col)
+    apply(win, { { start = first, ["end"] = last } })
+    move(win, row, dest.col)
+    local result = M.read_range({ start = first, ["end"] = last })
+    local at = position(win)
+    result.line, result.col, result.symbol = at.line, at.col, at.symbol or params.symbol
+    result.depth = #state.stack
+    return result
+  end)
+  pcall(restore_policy, buf, hidden, ok)
+  if ok then
+    return result
   end
-  table.insert(state.stack, frame)
-  local row = math.min(dest.line, nvim.nvim_buf_line_count(shown))
-  local first, last = nav.function_range(shown, row, dest.col)
-  apply(win, { { start = first, ["end"] = last } })
-  move(win, row, dest.col)
-  local result = M.read_range({ start = first, ["end"] = last })
-  local at = position(win)
-  result.line, result.col, result.symbol = at.line, at.col, at.symbol or params.symbol
-  result.depth = #state.stack
-  return result
+
+  -- Cleanup is best effort: autocmds may have closed the window or wiped a buffer.
+  if state.stack[#state.stack] == frame then
+    table.remove(state.stack)
+  end
+  pcall(stack.release, frame)
+  pcall(nvim.nvim_win_call, win, function()
+    if nvim.nvim_get_current_buf() ~= buf then
+      settle_disk_change(buf)
+      show_buffer(buf, true)
+    end
+    vim.fn.winrestview(frame.view)
+  end)
+  state.current, state.win = current, previous_win
+  pcall(function()
+    local focus = require("explore_with_ai.core.focus")
+    if current then
+      focus.draw(current.buf, current.ranges)
+    else
+      focus.clear()
+    end
+    vim.cmd.redraw()
+  end)
+  error(result, 0)
 end
 
 ---@param params table
@@ -559,12 +661,15 @@ function M.step_out(params)
       unreadable(frame.path)
     end
   end
+  check_pinned(win, buf)
+  if buf then
+    settle_disk_change(buf)
+  end
   buf = show(win, buf, frame.path)
   table.remove(state.stack)
-  local view, ranges = stack.restore(frame, buf)
+  local view, ranges = stack.restore(frame, buf, win)
   if #ranges > 0 then
     require("explore_with_ai.core.focus").draw(buf, ranges)
-    state.current = { buf = buf, ranges = ranges }
   else
     drop_focus()
   end
@@ -786,9 +891,8 @@ local function check_row(row)
   end
 end
 
-local function definition(row, col, symbol)
-  local timeout = integer("lsp_timeout_ms", require("explore_with_ai").config.lsp_timeout_ms)
-  local items, texts = nav.definition(row.buf, row.lnum, col, timeout)
+local function definition(row, col, symbol, deadline)
+  local items, texts = nav.definition(row.buf, row.lnum, col, lsp_timeout(deadline))
   if #items == 0 then
     errors.raise("NO_DEFINITION", "No definition for " .. symbol)
   elseif #items > 1 then
@@ -863,8 +967,9 @@ local function check_target(v, row)
 end
 
 ---@param params table
+---@param deadline? number Monotonic time in nanoseconds.
 ---@return table
-function M.expand(params)
+function M.expand(params, deadline)
   check_symbol("symbol", params.symbol)
   local occurrence = integer("occurrence", default(params.occurrence, 1))
   local line, id = optional(params.line), optional(params.id)
@@ -880,6 +985,7 @@ function M.expand(params)
   local v, ranges = state.view, nil
   if not v then
     v, ranges = root(line)
+    check_pinned(v.win)
   end
   local index, col, found = view.find(v.rows, params.symbol, occurrence, line, id, ranges)
   if not index then
@@ -893,11 +999,12 @@ function M.expand(params)
   check_row(row)
   local exp, first = view.existing(v, index, col)
   if not exp then
-    local dest = definition(row, col, params.symbol)
+    local dest = definition(row, col, params.symbol, deadline)
     check_target(v, row)
     local lines
     exp, lines = load_body(dest)
     check_target(v, row)
+    check_deadline(deadline)
     exp.symbol = params.symbol
     local indent = nvim.nvim_buf_call(row.buf, function()
       return vim.fn.strdisplaywidth(row.text:match("^%s*"))
@@ -943,6 +1050,7 @@ function M.close_view()
   local v = active_view()
   local origin = v.origin
   local buf = origin.buf
+  check_pinned(v.win)
   if not nvim.nvim_buf_is_loaded(buf) then
     if origin.path == "" then
       unreadable(origin.path)
@@ -964,6 +1072,7 @@ function M.jump_from_view()
   local row = v.rows[cursor[1]]
   check_row(row)
   local dest = definition(row, cursor[2], vim.fn.expand("<cword>"))
+  check_pinned(v.win)
   local buf = prepare(dest.path, dest.line) or vim.fn.bufadd(dest.path)
   check_target(v, row)
   window.leave(v, show_buffer, buf)
