@@ -189,10 +189,21 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 ### `nvim_expand` — 呼び出し先をその場に展開する
 
 ```json
-{ "symbol": "string", "line": "integer?", "occurrence": "integer?", "id": "integer?" }
+{
+  "symbol": "string",
+  "line": "integer?",
+  "occurrence": "integer?",
+  "id": "integer?",
+  "layout": "replace | split ?",
+  "recursive": "boolean?",
+  "scope": "project | all ?",
+  "max_depth": "integer?"
+}
 ```
 - まだビューがなければ、読んでいる関数を元にビューを作り、そこで展開する。
 - `line` は **元のファイルの行番号**。AI はビュー独自の行番号を知らないため。`id` で、どの展開の中を探すかを絞れる（0 は元のコード）。
+- `layout` は `"replace"`（既定）か `"split"`（元のファイルの横に別ウィンドウで開く）。
+- `recursive: true` で呼び出し先を再帰的に展開する。`scope` は `"project"`（既定）か `"all"`、`max_depth` は既定 `3`。
 - dispatch：`expand`
 - 結果：`expanded [2] doPrintln at fmt/print.go:1201 (depth 2)`、続けて中身のコード（`nvim_step_in` と同じ形）。
 

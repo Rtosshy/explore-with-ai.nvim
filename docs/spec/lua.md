@@ -273,7 +273,7 @@ view = {
 - `core/view.lua` は行のリストの計算と描画だけを受け持つ。`state.view` を読み書きするのは `api`。
 - ビューは 1 つだけ。
 
-#### `expand({ symbol, line?, occurrence?, id? })`
+#### `expand({ symbol, line?, occurrence?, id?, layout?, recursive?, scope?, max_depth? })`
 
 1. **ビューがないとき**：もとになる行（`line`、なければ `state.win` のバッファにある最初のフォーカス範囲の先頭、それもなければカーソルの行）を `nav.function_range` に渡し、その範囲をビューの元のコードにする。`symbol` は、`line` があればその行、なければフォーカス範囲、フォーカスもなければこの範囲の全体から探す。`id` に 0 以外を渡したら `NO_VIEW`。
 2. **ビューがあるとき**：`line` は **元のファイルの行番号**。`id` があれば、その展開の中身の行（さらに内側の展開は含めない）だけを見る。
@@ -289,7 +289,13 @@ view = {
 
 - 失敗したら、画面もビューも変えない。
 - `symbol` が見つからなければ `SYMBOL_NOT_FOUND`。
-- `layout` の引数は、`split` を作る Phase 5 で足す。
+- `layout`：`"replace"`（既定。今のウィンドウを差し替える）または `"split"`（元のウィンドウの横に `:vsplit` で別ウィンドウを開いて表示する）。すでにビューが開いているときに違う `layout` を渡しても `INVALID_ARGS` にせず、現在のビューをそのまま使うか、`split` のとき `q` / `close_view` でビューのウィンドウだけを閉じて元のウィンドウに戻る。
+- `recursive`：`true` のとき、展開した本体の中の呼び出しも再帰的に展開する（既定 `false`）。
+  - `scope`：`"project"`（既定）または `"all"`。`"project"` では、定義のファイルがプロジェクトのルート（LSP の `root_dir`、なければ nvim の cwd）の下にあり、除外ディレクトリ（既定 `{ "vendor", "node_modules", ".git" }`、`setup({ view = { exclude_dirs = ... } })` で上書き可能）を含まないものだけを展開する。判定前にシンボリックリンクを解決する。
+  - `max_depth`：再帰展開の最大深さ（既定 `3`、1 以上の整数）。
+  - 再帰呼び出し（同じ定義の `path:line` がすでに祖先の展開にある場合）は展開しない。
+  - `recursive = true` のときは、個々の呼び出しが展開できない（`NO_DEFINITION` / `AMBIGUOUS` / `NOT_EXPANDABLE` / `NO_LSP` / `VIEW_STALE` など）ならその呼び出しを飛ばして続行する。
+  - `zE`（ビューのバッファの中だけ）：カーソル位置の呼び出しを `recursive = true` で展開する。
 
 #### `collapse({ id })`
 
