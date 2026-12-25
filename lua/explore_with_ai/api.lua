@@ -184,30 +184,12 @@ local function read_file(path)
   return lines
 end
 
--- bufnr() matches names as patterns, so it can return another file.
+-- Neovim knows a file by its inode, so this also finds it under another name (a
+-- symlink or a hard link). Not bufnr(): it matches names as patterns.
 local function loaded_buffer(path)
-  local bufs = vim.tbl_filter(nvim.nvim_buf_is_loaded, nvim.nvim_list_bufs())
-  for _, buf in ipairs(bufs) do
-    if nvim.nvim_buf_get_name(buf) == path then
-      return buf
-    end
+  if vim.fn.bufloaded(path) == 1 then
+    return vim.fn.bufadd(path) -- returns the existing buffer
   end
-  -- Neovim uses one buffer per file, whatever the name: a symlink or a hard link.
-  local stat = vim.uv.fs_stat(path)
-  local function same_file(name)
-    local other = vim.uv.fs_stat(name)
-    if stat and other then
-      return stat.dev == other.dev and stat.ino == other.ino
-    end
-    return not stat and not other and vim.fn.resolve(name) == vim.fn.resolve(path)
-  end
-  for _, buf in ipairs(bufs) do
-    local name = nvim.nvim_buf_get_name(buf)
-    if name ~= "" and same_file(name) then
-      return buf
-    end
-  end
-  return nil
 end
 
 local function read_source(win, file)
@@ -425,7 +407,7 @@ function M.redraw_annotations(buf)
       annot.erase(each)
       state.drawn[each] = nil
     else
-      state.drawn[each] = annot.draw(each, list, state.win)
+      state.drawn[each] = annot.draw(each, list, state.win, state.drawn[each])
     end
   end
 end
@@ -434,6 +416,9 @@ end
 ---@param buf integer
 ---@return boolean
 function M.annotations_are_stale(buf)
+  if not nvim.nvim_buf_is_loaded(buf) then
+    state.drawn[buf] = nil
+  end
   local drawn = state.drawn[buf]
   return drawn ~= nil and annot.is_stale(buf, drawn, state.win)
 end
@@ -495,6 +480,7 @@ function M.annotate(params)
     { buf = buf, extmark_id = annot.track(buf, line), text = text, position = above_or_below }
   state.win = win
   annot.open_folds(win, line)
+  annot.define_highlights() -- setup() may not have run
   M.redraw_annotations(buf)
   -- After drawing, so that the annotation's height counts for the view.
   if ranges then

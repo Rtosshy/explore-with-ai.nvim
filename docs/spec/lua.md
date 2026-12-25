@@ -223,7 +223,7 @@ require("explore_with_ai").setup({
 
 | 問題 | 対応 |
 |---|---|
-| **1 行目の上に置いた解説が見えない**（`virt_lines_above` を 1 行目に付けても、`topline = 1` のままだと表示されない） | 描いたあと、そのバッファを表示していて `topline` が 1 のウィンドウで、`vim.fn.winrestview({ topfill = 1 行目の上の仮想行の数 })` を実行する |
+| **1 行目の上に置いた解説が見えない**（`virt_lines_above` を 1 行目に付けても、`topline = 1` のままだと表示されない） | 描いたあと、そのバッファを表示していて `topline` が 1 のウィンドウで、`vim.fn.winrestview({ topfill = 1 行目の上の仮想行の数 })` を実行する。`gg` などで先頭に戻ったときも nvim は 0 のままにするので、`WinScrolled` で同じことをする（`<C-e>` で送って隠すことはできる） |
 | **閉じた fold の中の解説は表示されない**（fold が丸ごと 1 行になる） | ユーザーが自分で畳んだ場合も同じことが起きる。`annotate` / `focus` のときに、対象の行が閉じた fold の中にあれば（`foldclosed(line) ~= -1`）、`:{行}foldopen` でその部分だけ開く |
 | 解説の行には行番号が付かず、`j` / `k` でも止まらない | 仕様どおり（読むための表示なので） |
 | 解説の付いた行をユーザーが編集・削除した場合 | extmark は行に追従する。行が消えると extmark は消えずに隣の行へ寄るので、`state` 側の行番号は `nvim_buf_get_extmark_by_id` で取り直す |
@@ -289,6 +289,7 @@ state = {
   annotations = {},      -- id -> { buf, extmark_id, text, position }
   next_annotation = 1,   -- 次の解説の id
   hidden = false,        -- 解説を隠しているか
+  drawn = {},            -- buf -> 最後に描いたときの条件（changedtick・本文の幅など）。描き直すかどうかの判断に使う
 }
 ```
 
