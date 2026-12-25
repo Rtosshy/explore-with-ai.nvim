@@ -8,6 +8,7 @@ local T = MiniTest.new_set({
     pre_case = function()
       child.restart({ "-u", "tests/minimal_init.lua" })
       child.o.lines, child.o.columns = 20, 60
+      child.o.winborder = "rounded"
       child.lua([[
         require("explore_with_ai").setup()
         api = require("explore_with_ai.api")
@@ -61,17 +62,42 @@ T["annotate shows the text above the line with its indent"] = function()
     line = 2,
     position = "above",
   })
-  eq(screen(), { "one", "  ▍ note", "  two", "three", "four" })
+  eq(screen(), {
+    "one",
+    "  ╭─ AI 1 ─╮",
+    "  │ note   │",
+    "  ╰────────╯",
+    "  two",
+    "three",
+    "four",
+  })
 end
 
 T["annotate shows the text below the line"] = function()
   call("annotate", { line = 2, text = "note", position = "below" })
-  eq(screen(), { "one", "  two", "  ▍ note", "three", "four" })
+  eq(screen(), {
+    "one",
+    "  two",
+    "  ╭─ AI 1 ─╮",
+    "  │ note   │",
+    "  ╰────────╯",
+    "three",
+    "four",
+  })
 end
 
 T["an annotation above line 1 is visible"] = function()
   call("annotate", { line = 1, text = "a\nb" })
-  eq(screen(), { "▍ a", "▍ b", "one", "  two", "three", "four" })
+  eq(screen(), {
+    "╭─ AI 1 ─╮",
+    "│ a      │",
+    "│ b      │",
+    "╰────────╯",
+    "one",
+    "  two",
+    "three",
+    "four",
+  })
 end
 
 T["removing the annotation above line 1 leaves no gap"] = function()
@@ -81,6 +107,7 @@ T["removing the annotation above line 1 leaves no gap"] = function()
 end
 
 T["annotations on one line appear in the order they were added"] = function()
+  child.o.lines = 48
   for i = 1, 6 do
     call("annotate", { line = 3, text = "above " .. i })
     call("annotate", { line = 2, text = "below " .. i, position = "below" })
@@ -98,9 +125,30 @@ T["annotations on one line appear in the order they were added"] = function()
   eq(below, { 1, 2, 3, 4, 5, 6 })
 end
 
+T["changing winborder redraws existing annotations"] = function()
+  call("annotate", { line = 2, text = "note" })
+  eq(screen()[2], "  ╭─ AI 1 ─╮")
+  child.o.winborder = "double"
+  eq(screen()[2], "  ╔═ AI 1 ═╗")
+end
+
+T["a change in float background redraws a borderless annotation"] = function()
+  child.o.winborder = "none"
+  child.lua([[
+    a.nvim_set_hl(0, "Normal", { bg = "#101010" })
+    a.nvim_set_hl(0, "NormalFloat", { bg = "#202020" })
+  ]])
+  call("annotate", { line = 2, text = "note" })
+  eq(screen()[2], "   AI 1")
+  child.lua([[a.nvim_set_hl(0, "NormalFloat", { link = "Normal" })]])
+  eq(screen()[2], "  ╭─ AI 1 ─╮")
+end
+
 T["annotate leaves the text, 'modified' and the undo history alone"] = function()
   child.lua("seq = vim.fn.undotree().seq_last")
   call("annotate", { line = 1, text = "note" })
+  child.o.winborder = "single"
+  eq(screen()[1], "┌─ AI 1 ─┐")
   call("update_annotation", { id = 1, text = "other" })
   call("remove_annotation", { id = 1 })
   eq(child.api.nvim_buf_get_lines(0, 0, -1, true), { "one", "  two", "three", "four" })
@@ -122,7 +170,7 @@ T["annotate with focus brings the annotation into view too"] = function()
   child.lua([[a.nvim_buf_set_lines(0, 0, -1, false, vim.fn["repeat"]({ "x" }, 100))]])
   call("annotate", { line = 60, text = "a\nb\nc\nd", focus = { ranges = { { start = 60 } } } })
   local rows = screen()
-  eq(vim.tbl_contains(rows, "▍ a") and vim.tbl_contains(rows, "▍ d"), true)
+  eq(vim.tbl_contains(rows, "│ a      │") and vim.tbl_contains(rows, "│ d      │"), true)
   eq(call("get_location").focus.ranges, { { start = 60, ["end"] = 60 } })
 end
 
@@ -166,7 +214,15 @@ end
 T["annotate opens the fold that hides the line"] = function()
   child.cmd("2,3fold")
   call("annotate", { line = 3, text = "note" })
-  eq(screen(), { "one", "  two", "▍ note", "three", "four" })
+  eq(screen(), {
+    "one",
+    "  two",
+    "╭─ AI 1 ─╮",
+    "│ note   │",
+    "╰────────╯",
+    "three",
+    "four",
+  })
 end
 
 T["the list reports where the lines are now"] = function()
@@ -176,7 +232,17 @@ T["the list reports where the lines are now"] = function()
     annotations = { { id = 1, file = "", line = 5, position = "above", text = "note" } },
     hidden = false,
   })
-  eq(screen(), { "new", "new", "one", "  two", "▍ note", "three", "four" })
+  eq(screen(), {
+    "new",
+    "new",
+    "one",
+    "  two",
+    "╭─ AI 1 ─╮",
+    "│ note   │",
+    "╰────────╯",
+    "three",
+    "four",
+  })
 end
 
 T["an annotation survives the deletion of its line"] = function()
@@ -189,7 +255,18 @@ T["update replaces the text and keeps the order"] = function()
   call("annotate", { line = 2, text = "a" })
   call("annotate", { line = 2, text = "b" })
   eq(call("update_annotation", { id = 1, text = "A" }).id, 1)
-  eq(screen(), { "one", "  ▍ A", "  ▍ b", "  two", "three", "four" })
+  eq(screen(), {
+    "one",
+    "  ╭─ AI 1 ─╮",
+    "  │ A      │",
+    "  ╰────────╯",
+    "  ╭─ AI 2 ─╮",
+    "  │ b      │",
+    "  ╰────────╯",
+    "  two",
+    "three",
+    "four",
+  })
 end
 
 T["update keeps the old text when the new one is blank"] = function()
@@ -202,7 +279,15 @@ T["remove takes away one annotation, and its id is not used again"] = function()
   call("annotate", { line = 2, text = "a" })
   call("annotate", { line = 2, text = "b" })
   eq(call("remove_annotation", { id = 2 }), { removed = 1 })
-  eq(screen(), { "one", "  ▍ a", "  two", "three", "four" })
+  eq(screen(), {
+    "one",
+    "  ╭─ AI 1 ─╮",
+    "  │ a      │",
+    "  ╰────────╯",
+    "  two",
+    "three",
+    "four",
+  })
   eq(call("annotate", { line = 2, text = "c" }).id, 3)
 end
 
@@ -247,7 +332,7 @@ T["long text wraps again when the window changes its width"] = function()
     width = a.nvim_win_get_width(state.win)
     marks = a.nvim_buf_get_extmarks(a.nvim_win_get_buf(state.win), annot.ns_view, 0, -1, { details = true })
     widths = vim.tbl_map(function(chunks)
-      return vim.fn.strdisplaywidth(chunks[1][1] .. chunks[2][1] .. chunks[3][1])
+      return vim.fn.strdisplaywidth(table.concat(vim.tbl_map(function(chunk) return chunk[1] end, chunks)))
     end, marks[1][4].virt_lines)
   ]])
   local widths, width = child.lua_get("widths"), child.lua_get("width")
@@ -260,7 +345,7 @@ end
 T["the width leaves out the number column"] = function()
   child.wo.number = true
   call("annotate", { line = 1, text = ("x"):rep(60) })
-  eq(screen()[1], "    ▍ " .. ("x"):rep(54))
+  eq(screen()[2], "    │ " .. ("x"):rep(52) .. " │")
 end
 
 T["a buffer that comes back into a window shows its annotations"] = function()
@@ -268,7 +353,15 @@ T["a buffer that comes back into a window shows its annotations"] = function()
   child.cmd("hide enew")
   call("update_annotation", { id = 1, text = "changed" })
   child.cmd("buffer #")
-  eq(screen(), { "one", "  ▍ changed", "  two", "three", "four" })
+  eq(screen(), {
+    "one",
+    "  ╭─ AI 1 ──╮",
+    "  │ changed │",
+    "  ╰─────────╯",
+    "  two",
+    "three",
+    "four",
+  })
 end
 
 T["hidden annotations come back, on their current lines"] = function()
@@ -277,7 +370,16 @@ T["hidden annotations come back, on their current lines"] = function()
   child.api.nvim_buf_set_lines(0, 0, 0, false, { "new" })
   eq(screen(), { "new", "one", "  two", "three", "four" })
   child.lua("api.toggle_annotations()")
-  eq(screen(), { "new", "one", "  ▍ note", "  two", "three", "four" })
+  eq(screen(), {
+    "new",
+    "one",
+    "  ╭─ AI 1 ─╮",
+    "  │ note   │",
+    "  ╰────────╯",
+    "  two",
+    "three",
+    "four",
+  })
 end
 
 T["annotations added while hidden stay hidden and say so"] = function()
@@ -287,7 +389,7 @@ T["annotations added while hidden stay hidden and say so"] = function()
   child.cmd("vnew | close")
   eq(screen(), { "one", "  two", "three", "four" })
   child.lua("api.toggle_annotations()")
-  eq(#screen(), 5)
+  eq(#screen(), 7)
 end
 
 for _, command in ipairs({ "bunload!", "bwipeout!" }) do
@@ -317,35 +419,78 @@ T["annotations stay on their line when a shorter file is read again"] = function
   call("annotate", { line = 3, text = "third" })
   child.lua([[vim.fn.writefile({ "a", "b" }, path)]])
   child.cmd("edit!")
-  eq(screen(), { "a", "▍ second", "▍ third", "b" })
+  eq(screen(), {
+    "a",
+    "╭─ AI 1 ─╮",
+    "│ second │",
+    "╰────────╯",
+    "╭─ AI 2 ─╮",
+    "│ third  │",
+    "╰────────╯",
+    "b",
+  })
 end
 
 T["annotations that meet on one line keep the order they were added in"] = function()
   call("annotate", { line = 3, text = "first" })
   call("annotate", { line = 2, text = "second" })
   child.api.nvim_buf_set_lines(0, 1, 2, false, {})
-  eq(screen(), { "one", "▍ first", "▍ second", "three", "four" })
+  eq(screen(), {
+    "one",
+    "╭─ AI 1 ─╮",
+    "│ first  │",
+    "╰────────╯",
+    "╭─ AI 2 ─╮",
+    "│ second │",
+    "╰────────╯",
+    "three",
+    "four",
+  })
   child.cmd("undo")
-  eq(screen(), { "one", "  ▍ second", "  two", "▍ first", "three", "four" })
+  eq(screen(), {
+    "one",
+    "  ╭─ AI 2 ─╮",
+    "  │ second │",
+    "  ╰────────╯",
+    "  two",
+    "╭─ AI 1 ─╮",
+    "│ first  │",
+    "╰────────╯",
+    "three",
+    "four",
+  })
 end
 
 T["an annotation below a deleted last line stays visible"] = function()
   call("annotate", { line = 4, text = "note", position = "below" })
   child.api.nvim_buf_set_lines(0, 3, 4, false, {})
-  eq(screen(), { "one", "  two", "three", "▍ note" })
+  eq(screen(), {
+    "one",
+    "  two",
+    "three",
+    "╭─ AI 1 ─╮",
+    "│ note   │",
+    "╰────────╯",
+  })
 end
 
 T["the text wraps again when a sign column appears"] = function()
   child.o.signcolumn = "auto"
-  call("annotate", { line = 2, text = ("x"):rep(56) })
-  eq(#screen(), 5)
+  call("annotate", { line = 2, text = ("x"):rep(54) })
+  eq(#screen(), 7)
   child.lua([[
     a.nvim_buf_set_extmark(0, a.nvim_create_namespace("sign"), 0, 0, { sign_text = "E" })
   ]])
-  eq(
-    screen(),
-    { "E one", "    ▍ " .. ("x"):rep(54), "    ▍ xx", "    two", "  three", "  four" }
-  )
+  eq(screen(), {
+    "E one",
+    "    ╭─ AI 1 " .. ("─"):rep(47) .. "╮",
+    "    │ " .. ("x"):rep(52) .. " │",
+    "    │ xx" .. (" "):rep(51) .. "│",
+    "    ╰" .. ("─"):rep(54) .. "╯",
+    "    two",
+    "  three",
+    "  four",
+  })
 end
 
 for _, cursor in ipairs({ 1, 3 }) do
@@ -354,7 +499,7 @@ for _, cursor in ipairs({ 1, 3 }) do
     child.api.nvim_win_set_cursor(0, { cursor, 0 })
     child.cmd("hide enew")
     child.cmd("buffer #")
-    eq(screen()[1], "▍ note")
+    eq(screen()[1], "╭─ AI 1 ─╮")
   end
 end
 
@@ -364,14 +509,23 @@ T["an annotation above line 1 is visible again after a jump to the top"] = funct
   child.type_keys("G")
   eq(child.fn.line("w0") > 1, true)
   child.type_keys("gg")
-  eq(vim.list_slice(screen(), 1, 3), { "▍ a", "▍ b", "x" })
+  eq(vim.list_slice(screen(), 1, 5), {
+    "╭─ AI 1 ─╮",
+    "│ a      │",
+    "│ b      │",
+    "╰────────╯",
+    "x",
+  })
   child.type_keys("<C-e>")
-  eq(vim.list_slice(screen(), 1, 2), { "▍ b", "x" })
+  eq(
+    vim.list_slice(screen(), 1, 4),
+    { "│ a      │", "│ b      │", "╰────────╯", "x" }
+  )
 end
 
 T["editing does not undo the user's scrolling at the top"] = function()
   call("annotate", { line = 1, text = "a\nb" })
-  child.type_keys("<C-e>", "<C-e>")
+  child.type_keys("<C-e>", "<C-e>", "<C-e>", "<C-e>")
   child.api.nvim_buf_set_lines(0, 2, 2, false, { "new" })
   eq(screen(), { "one", "  two", "new", "three", "four" })
 end
@@ -380,14 +534,20 @@ T["an annotation above line 1 survives a change of the window height"] = functio
   call("annotate", { line = 1, text = "a" })
   child.cmd("copen")
   child.cmd("cclose")
-  eq(screen()[1], "▍ a")
+  eq(screen()[1], "╭─ AI 1 ─╮")
 end
 
 T["the indent follows 'tabstop'"] = function()
   child.api.nvim_buf_set_lines(0, 0, -1, false, { "one", "\ttwo" })
   call("annotate", { line = 2, text = "note" })
   child.bo.tabstop = 4
-  eq(screen(), { "one", "    ▍ note", "    two" })
+  eq(screen(), {
+    "one",
+    "    ╭─ AI 1 ─╮",
+    "    │ note   │",
+    "    ╰────────╯",
+    "    two",
+  })
 end
 
 T["the redraw check forgets a wiped buffer"] = function()
@@ -416,7 +576,15 @@ T["an annotation added in a fold while hidden shows up later"] = function()
   child.lua("api.toggle_annotations()")
   call("annotate", { line = 3, text = "note" })
   child.lua("api.toggle_annotations()")
-  eq(screen(), { "one", "  two", "▍ note", "three", "four" })
+  eq(screen(), {
+    "one",
+    "  two",
+    "╭─ AI 1 ─╮",
+    "│ note   │",
+    "╰────────╯",
+    "three",
+    "four",
+  })
 end
 
 for _, method in ipairs({ "clear", "clear_annotations" }) do

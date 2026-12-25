@@ -222,6 +222,7 @@ lua/explore_with_ai/
 
 - **背景で見分けられないとき**：罫線が見えない描き方（`solid` と「罫線なし」）で、`ExploreWithAiAnnotation` に `bg` がないか、`Normal` の `bg` と同じなら、`rounded` にする。
 - **枠を描けないとき**：インデントを 0 にしても本文が 20 マスに満たない狭いウィンドウと、罫線の文字が 1 マスでない設定（`ambiwidth=double` など）では、枠と見出しを付けず、各行の先頭に目印 `▍ ` を付ける。折り返しの幅は、インデントと目印を引いたもの。引いた残りが 20 マスより狭くなるなら、インデントを減らす。
+- **枠と見出しの背景**：`ExploreWithAiAnnotationBorder` / `ExploreWithAiAnnotationTitle` に `bg` がなければ、本物のフロートと同じように `ExploreWithAiAnnotation` の背景を使う（仮想行のハイライトを、本文のグループに重ねて指定する）。
 - 同じ行に複数の解説があれば、枠を id の順に縦に並べる。
 
 ### 解説の管理
