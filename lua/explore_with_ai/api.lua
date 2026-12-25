@@ -152,21 +152,20 @@ function M.get_location(params)
   end)
   result.focus = current_focus()
   result.annotations = #annotation_ids()
-  result.depth = 0
+  result.depth = #state.stack
   state.win = win
   return result
 end
 
-local function check_file(path)
-  local stat = vim.uv.fs_stat(path)
-  if not stat or stat.type ~= "file" or vim.fn.filereadable(path) == 0 then
-    errors.raise("FILE_NOT_FOUND", "Cannot read " .. path, { file = display(path) })
-  end
+local function unreadable(path)
+  errors.raise("FILE_NOT_FOUND", "Cannot read " .. path, { file = display(path) })
 end
 
 local function read_file(path)
-  check_file(path)
-  local lines = vim.fn.readfile(path)
+  local lines = nav.file_lines(path)
+  if not lines then
+    unreadable(path)
+  end
   -- An empty buffer still has one addressable line.
   if #lines == 0 then
     lines[1] = ""
@@ -174,35 +173,12 @@ local function read_file(path)
   return lines
 end
 
--- bufnr() matches names as patterns, so it can return another file.
-local function loaded_buffer(path)
-  local bufs = vim.tbl_filter(nvim.nvim_buf_is_loaded, nvim.nvim_list_bufs())
-  for _, buf in ipairs(bufs) do
-    if nvim.nvim_buf_get_name(buf) == path then
-      return buf
-    end
-  end
-  -- Neovim uses one buffer per file, whatever the name: a symlink or a hard link.
-  local function identity(name)
-    local stat = vim.uv.fs_stat(name)
-    return stat and stat.dev .. ":" .. stat.ino or vim.fn.resolve(name)
-  end
-  local wanted = identity(path)
-  for _, buf in ipairs(bufs) do
-    local name = nvim.nvim_buf_get_name(buf)
-    if name ~= "" and identity(name) == wanted then
-      return buf
-    end
-  end
-  return nil
-end
-
 local function read_source(win, file)
   if file == nil then
     return nvim.nvim_win_get_buf(win)
   end
   local path = absolute(file)
-  local buf = loaded_buffer(path)
+  local buf = nav.loaded_buffer(path)
   if buf then
     return buf
   end
@@ -232,6 +208,12 @@ function M.read_range(params)
   return result
 end
 
+local function check_symbol(arg, symbol)
+  if type(symbol) ~= "string" or symbol == "" or symbol:find("[\r\n%z]") then
+    invalid(arg, "expected a non-empty single-line string")
+  end
+end
+
 local function validate_range(range, arg, total)
   if type(range) ~= "table" then
     invalid(arg, "expected a range")
@@ -239,8 +221,8 @@ local function validate_range(range, arg, total)
   local first, last = bounds(arg .. ".", range, total, true)
   local symbol = optional(range.symbol)
   local occurrence = optional(range.occurrence)
-  if symbol ~= nil and (type(symbol) ~= "string" or symbol == "" or symbol:find("[\r\n]")) then
-    invalid(arg .. ".symbol", "expected a non-empty single-line string")
+  if symbol ~= nil then
+    check_symbol(arg .. ".symbol", symbol)
   end
   if occurrence ~= nil then
     integer(arg .. ".occurrence", occurrence)
@@ -355,6 +337,47 @@ local function show_buffer(buf)
   end
 end
 
+local function prepare(path, line)
+  local buf = nav.loaded_buffer(path)
+  local lines
+  if buf then
+    settle_disk_change(buf)
+  else
+    lines = read_file(path)
+  end
+  local total = buf and nvim.nvim_buf_line_count(buf) or #lines
+  if line then
+    integer("line", line, total)
+  end
+  return buf, lines, total
+end
+
+local function show(win, buf, path)
+  buf = buf or vim.fn.bufadd(path)
+  nvim.nvim_win_call(win, function()
+    show_buffer(buf)
+  end)
+  vim.bo[buf].buflisted = true
+  return buf
+end
+
+local function move(win, line, col)
+  nvim.nvim_win_set_cursor(win, { line, col })
+  vim.cmd.redraw()
+end
+
+local function find(source, ranges, symbol, occurrence)
+  local match, found = nav.find_symbol(source, ranges, symbol, occurrence)
+  if not match then
+    errors.raise(
+      "SYMBOL_NOT_FOUND",
+      "Symbol not found: " .. symbol,
+      { symbol = symbol, found = found }
+    )
+  end
+  return match[1], match[2]
+end
+
 ---@param params table
 ---@return table
 function M.open(params)
@@ -363,36 +386,147 @@ function M.open(params)
   if line ~= nil then
     integer("line", line)
   end
+  local symbol = optional(params.symbol)
+  if symbol ~= nil then
+    check_symbol("symbol", symbol)
+  end
   local win = target()
-  local buf = loaded_buffer(path)
-  local total
-  if buf then
-    settle_disk_change(buf)
-    total = nvim.nvim_buf_line_count(buf)
-  else
-    total = #read_file(path)
+  local buf, lines, total = prepare(path, line)
+  local col
+  if symbol then
+    line, col = find(buf or lines, { { start = line or 1, ["end"] = line or total } }, symbol, 1)
   end
-  if line then
-    integer("line", line, total)
-  end
-  buf = buf or vim.fn.bufadd(path)
-  nvim.nvim_win_call(win, function()
-    show_buffer(buf)
-  end)
-  vim.bo[buf].buflisted = true
+  buf = show(win, buf, path)
   if line then
     -- Autocmds may have changed the text while the file was loading.
     line = math.min(line, nvim.nvim_buf_line_count(buf))
-    -- Focus first: moving the cursor would scroll the line to the window's edge,
-    -- and the focus leaves a visible line where it is.
     apply(win, { { start = line } })
     local text = nvim.nvim_buf_get_lines(buf, line - 1, line, true)[1]
-    nvim.nvim_win_set_cursor(win, { line, (text:find("%S") or 1) - 1 })
-    vim.cmd.redraw()
+    move(win, line, col or (text:find("%S") or 1) - 1)
   else
     clear(win)
   end
   return position(win)
+end
+
+local function call_site(win, params)
+  local buf = nvim.nvim_win_get_buf(win)
+  check_symbol("symbol", params.symbol)
+  local occurrence = optional(params.occurrence)
+  if occurrence ~= nil then
+    integer("occurrence", occurrence)
+  end
+  local line = optional(params.line)
+  local ranges
+  if line ~= nil then
+    integer("line", line, nvim.nvim_buf_line_count(buf))
+  elseif state.current and state.current.buf == buf then
+    ranges = state.current.ranges
+  else
+    line = nvim.nvim_win_get_cursor(win)[1]
+  end
+  local row, col = find(buf, ranges or { { start = line } }, params.symbol, occurrence or 1)
+  return buf, row, col, integer("lsp_timeout_ms", require("explore_with_ai").config.lsp_timeout_ms)
+end
+
+local function snippets(items, texts)
+  local result = {}
+  for i, item in ipairs(items) do
+    result[i] = { file = display(item.path), line = item.line, text = texts[item] }
+  end
+  return result
+end
+
+---@param params table
+---@return table
+function M.references(params)
+  local win = target()
+  local items, texts = nav.references(call_site(win, params))
+  local refs = snippets(items, texts)
+  table.sort(refs, function(a, b)
+    if a.file == b.file then
+      return a.line < b.line
+    end
+    return a.file < b.file
+  end)
+  state.win = win
+  return { references = vim.list_slice(refs, 1, 100), total = #items }
+end
+
+---@param params table
+---@return table
+function M.step_in(params)
+  local win = target()
+  local buf, line, col, timeout = call_site(win, params)
+  local tick = nvim.nvim_buf_get_changedtick(buf)
+  local items, texts = nav.definition(buf, line, col, timeout)
+  if #items == 0 then
+    errors.raise("NO_DEFINITION", "No definition for " .. params.symbol)
+  elseif #items > 1 then
+    errors.raise(
+      "AMBIGUOUS",
+      "Multiple definitions for " .. params.symbol,
+      { candidates = snippets(items, texts) }
+    )
+  end
+  local dest = items[1]
+  local target_buf = prepare(dest.path, dest.line)
+  -- request_sync processes events while waiting.
+  if nvim.nvim_win_get_buf(win) ~= buf or nvim.nvim_buf_get_changedtick(buf) ~= tick then
+    errors.raise("INTERNAL", "Caller changed during definition lookup")
+  end
+  local frame = state.capture(win, line, col)
+  local ok, shown = pcall(show, win, target_buf, dest.path)
+  if not ok then
+    state.release(frame)
+    error(shown, 0)
+  end
+  table.insert(state.stack, frame)
+  local row = math.min(dest.line, nvim.nvim_buf_line_count(shown))
+  local first, last = nav.function_range(shown, row, dest.col)
+  apply(win, { { start = first, ["end"] = last } })
+  move(win, row, dest.col)
+  local result = M.read_range({ start = first, ["end"] = last })
+  local at = position(win)
+  result.line, result.col, result.symbol = at.line, at.col, at.symbol or params.symbol
+  result.depth = #state.stack
+  return result
+end
+
+---@param params table
+---@return table
+function M.step_out(params)
+  local frame = state.stack[#state.stack]
+  if not frame then
+    errors.raise("STACK_EMPTY", "No caller to return to")
+  end
+  local win = target()
+  local buf = frame.buf
+  if not nvim.nvim_buf_is_loaded(buf) then
+    buf = frame.path ~= "" and nav.loaded_buffer(frame.path) or nil
+    if not buf and not nav.readable(frame.path) then
+      table.remove(state.stack)
+      unreadable(frame.path)
+    end
+  end
+  buf = show(win, buf, frame.path)
+  table.remove(state.stack)
+  local view, ranges = state.restore(frame, buf)
+  if #ranges > 0 then
+    require("explore_with_ai.core.focus").draw(buf, ranges)
+    state.current = { buf = buf, ranges = ranges }
+  else
+    drop_focus()
+  end
+  state.win = win
+  nvim.nvim_win_call(win, function()
+    vim.fn.winrestview(view)
+  end)
+  vim.cmd.redraw()
+  local result = position(win)
+  result.depth = #state.stack
+  result.focus = current_focus()
+  return result
 end
 
 ---@param buf? integer only this buffer

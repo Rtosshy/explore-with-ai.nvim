@@ -66,14 +66,13 @@ end
 
 --- The matches of `symbol` in a range, top to bottom: all of them, or only the
 --- `occurrence`-th. nil when there is nothing to highlight.
----@package
 ---@param lines string[] the lines of the range
 ---@param first integer the 1-based line number of lines[1]
 ---@param symbol string
 ---@param occurrence? integer
 ---@return integer[][]? matches { line, start_col, end_col }: line 1-based, columns as _find_in_line
 ---@return integer found how many matches the range holds
-function M._find_symbol(lines, first, symbol, occurrence)
+function M.find_symbol(lines, first, symbol, occurrence)
   local matches = {}
   for i, text in ipairs(lines) do
     for _, m in ipairs(M._find_in_line(text, symbol)) do
@@ -140,7 +139,7 @@ end
 --- Puts the symbol highlight on each match.
 ---@package
 ---@param buf integer
----@param words integer[][] { line, start_col, end_col } as _find_symbol returns them
+---@param words integer[][] { line, start_col, end_col } as find_symbol returns them
 function M._draw_words(buf, words)
   for _, w in ipairs(words) do
     vim.api.nvim_buf_set_extmark(buf, M.ns, w[1] - 1, w[2], {
@@ -403,7 +402,7 @@ end
 ---@param win integer
 ---@param first integer 1-based
 ---@param last integer 1-based, inclusive
----@param word? integer[] the first highlighted symbol of the range, as _find_symbol returns it
+---@param word? integer[] the first highlighted symbol of the range, as find_symbol returns it
 function M._show(win, first, last, word)
   vim.api.nvim_win_call(win, function()
     M._open_folds(first, last)
@@ -489,7 +488,7 @@ end
 ---@class explore_with_ai.core.focus.AppliedRange
 ---@field start integer
 ---@field end integer
----@field words integer[][] { line, start_col, end_col } as _find_symbol returns them
+---@field words integer[][] { line, start_col, end_col } as find_symbol returns them
 
 ---@class explore_with_ai.core.focus.Result
 ---@field ranges explore_with_ai.core.focus.AppliedRange[] in the caller's order
@@ -511,7 +510,7 @@ function M.resolve(buf, ranges)
     local words = {}
     if r.symbol ~= nil then
       local lines = vim.api.nvim_buf_get_lines(buf, r.start - 1, last, true)
-      local matches, found = M._find_symbol(lines, r.start, r.symbol, r.occurrence)
+      local matches, found = M.find_symbol(lines, r.start, r.symbol, r.occurrence)
       if matches == nil then
         return nil, { index = i, symbol = r.symbol, found = found }
       end
@@ -520,6 +519,23 @@ function M.resolve(buf, ranges)
     applied[i] = { start = r.start, ["end"] = last, words = words }
   end
   return applied
+end
+
+--- Restore resolved highlights without changing the view.
+---@param buf integer
+---@param applied explore_with_ai.core.focus.AppliedRange[]
+function M.draw(buf, applied)
+  local spans = {}
+  for i, r in ipairs(applied) do
+    spans[i] = { r.start, r["end"] }
+  end
+
+  M.clear()
+  M.define_highlights()
+  M._draw_lines(buf, M._merge_ranges(spans))
+  for _, r in ipairs(applied) do
+    M._draw_words(buf, r.words)
+  end
 end
 
 --- Replaces the previous focus and brings the first range into view.
@@ -534,17 +550,7 @@ function M.apply(win, ranges)
   if applied == nil then
     return nil, miss
   end
-  local spans = {}
-  for i, r in ipairs(applied) do
-    spans[i] = { r.start, r["end"] }
-  end
-
-  M.clear()
-  M.define_highlights()
-  M._draw_lines(buf, M._merge_ranges(spans))
-  for _, r in ipairs(applied) do
-    M._draw_words(buf, r.words)
-  end
+  M.draw(buf, applied)
   local first = applied[1]
   M._show(win, first.start, first["end"], first.words[1])
   vim.cmd.redraw()

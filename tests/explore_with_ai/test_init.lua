@@ -24,7 +24,7 @@ T["setup()"]["works without options"] = function()
   child.lua("M.setup()")
   eq(
     child.lua_get("M.config"),
-    { keymaps = { toggle_annotations = "<leader>ah", clear = "<leader>ac" } }
+    { lsp_timeout_ms = 5000, keymaps = { toggle_annotations = "<leader>ah", clear = "<leader>ac" } }
   )
 end
 

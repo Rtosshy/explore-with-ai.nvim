@@ -47,4 +47,29 @@ for name, parse in pairs({ ["returns nil"] = "return nil", raises = "error('boom
   end
 end
 
+T["function_range picks the innermost named function"] = function()
+  eq(child.lua_get("{nav.function_range(0,2,26)}"), { 2, 2 })
+end
+
+T["function_range skips anonymous functions"] = function()
+  eq(child.lua_get("{nav.function_range(0,3,23)}"), { 1, 4 })
+end
+
+T["function_range includes the top-level variable declaration"] = function()
+  eq(child.lua_get("{nav.function_range(0,5,25)}"), { 5, 5 })
+end
+
+T["function_range clips its fallback to the buffer"] = function()
+  child.lua([[vim.bo.filetype="no_such_parser"]])
+  eq(child.lua_get("{nav.function_range(0,3,0)}"), { 1, 5 })
+end
+
+T["function_range includes fifteen lines on either side without a parser"] = function()
+  child.lua([[
+    vim.bo.filetype="no_such_parser"
+    vim.api.nvim_buf_set_lines(0,0,-1,false,vim.fn["repeat"]({"x"},50))
+  ]])
+  eq(child.lua_get("{nav.function_range(0,20,0)}"), { 5, 35 })
+end
+
 return T
