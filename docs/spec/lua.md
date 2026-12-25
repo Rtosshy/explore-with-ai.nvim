@@ -199,7 +199,7 @@ lua/explore_with_ai/
    - 描き直すときは、そのバッファの表示用の名前空間を消し、`state` と位置の extmark から作り直す。元のテキストを持っているので、幅が変わっても折り返しをやり直せる。
 5. 戻り値：`{ id, file, line, position }`
 
-- **引数**：`annotate({ line, text, position?, focus? })`。`line` は `state.win` のバッファの行。`text` は空白だけにできない。`position` は `above`（既定）か `below`。`focus` は `api.focus` の引数と同じ形。
+- **引数**：`annotate({ line, text, position?, focus? })`。`line` は `state.win` のバッファの行。`text` は空白だけにできない。`position` は `above`（既定）か `below` か `eol`。`eol` のときは `text` に改行（`\n`・`\r`）を入れられない（`INVALID_ARGS`、`data.arg = "text"`。`update_annotation` でも同じ）。`focus` は `api.focus` の引数と同じ形。
 - **`focus` を一緒に渡したとき**：先に `focus` の引数と `symbol` を確かめ、間違っていれば何も変えずにエラーを返す。その後、解説を描いてから `focus` を当てる（解説の高さも含めて画面に収めるため）。
 - **`focus` がないとき**：スクロールもカーソルも動かさない。ただし対象の行が閉じた fold の中なら、その部分だけ開く。
 - **幅**：`state.win` がそのバッファを表示していればその幅、していなければ、そのバッファを表示している最初のウィンドウの幅を使う。どこにも表示されていなければ、次に表示されたとき（`BufWinEnter`）に描く。
@@ -224,6 +224,22 @@ lua/explore_with_ai/
 - **枠を描けないとき**：インデントを 0 にしても本文が 20 マスに満たない狭いウィンドウと、罫線の文字が 1 マスでない設定（`ambiwidth=double` など）では、枠と見出しを付けず、各行の先頭に目印 `▍ ` を付ける。折り返しの幅は、インデントと目印を引いたもの。引いた残りが 20 マスより狭くなるなら、インデントを減らす。
 - **枠と見出しの背景**：`ExploreWithAiAnnotationBorder` / `ExploreWithAiAnnotationTitle` に `bg` がなければ、本物のフロートと同じように `ExploreWithAiAnnotation` の背景を使う（仮想行のハイライトを、本文のグループに重ねて指定する）。
 - 同じ行に複数の解説があれば、枠を id の順に縦に並べる。
+
+### 行末のメモ
+
+`position = "eol"` の解説は、`virt_text`（`virt_text_pos = "eol"`）で、コードと同じ行の右に出す。
+
+```
+local x = 1  AI 2: ここで初期化
+```
+
+- **形**：` AI <id>: <text> `。`AI <id>:` は `ExploreWithAiAnnotationTitle`、本文は `ExploreWithAiAnnotation` の色にし、両端に空白を 1 つずつ付ける。枠は付けない。タブは空白 1 つに置き換える。
+- **同じ行に複数あるとき**：1 つの extmark に、id の順に横に並べる。枠の解説とは extmark を分ける。
+- **使える幅**：その行のいちばん下の画面行で、行末より右に残っているマス。行末の位置は `virtcol("$")` で調べる（`showbreak` や inlay hint の幅も入る）。`wrap` なら本文の幅で割った余りを使い、`nowrap` なら左端までスクロールしている前提で計算する。
+- **収まらないとき**：その行のメモを全部並べて収まらなければ、入るところまで出して `…` で切る（全角の文字を途中で切らない）。
+- **行末に場所がないとき**：収まらず、残りが 20 マスより狭いときは、その行のメモを全部、`above` の解説と同じ描き方で行の上に出す（何も見えなくなるのを防ぐ）。`above` の解説と一緒に id の順に並べる。`state` と戻り値の `position` は `eol` のまま。描き直すたびに決め直すので、広くなれば行末に戻る。
+- 描き直しの条件に `wrap`・`linebreak`・`showbreak`・`breakindent`・`list` は足さない。次に描き直すときに直ればよい。
+- 診断など、ほかのプラグインの行末の表示の幅は数えない。
 
 ### 解説の管理
 

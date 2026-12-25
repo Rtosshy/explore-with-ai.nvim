@@ -105,6 +105,7 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 - **`nvim_step_in` と `nvim_expand` の使い分け**：呼び出し先を **単独でじっくり読む** なら `step_in`。**呼び出し元の流れの中で読む** なら `expand`。
 - 解説は短く。1 つの解説は 3〜5 行程度にし、長くなるなら場所を分けて複数付ける。
 - 解説の見出しには `AI <id>` と表示され、ユーザーはその番号で解説を指すことがある。
+- 1 行の一言（目安は 40 文字まで）なら `position` を `eol` にして、コードと同じ行の右に出す。続く数行に 1 つずつ添えるのに向く。文で説明するなら `above` か `below`。
 - ユーザーが解説を隠しているあいだは、解説を見るように頼まない（`nvim_annotate`・`nvim_annotation_update`・`nvim_annotation_list` の結果で分かる）。
 - ユーザーが自分でカーソルを動かすことがある。迷ったら `nvim_where` で確認する。
 
@@ -163,12 +164,12 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 ### `nvim_annotate` — 解説を差し込む
 
 ```json
-{ "line": "integer", "text": "string", "position": "above | below ?", "focus": { "ranges": [{ "start": "integer", "end": "integer?", "symbol": "string?", "occurrence": "integer?" }] } }
+{ "line": "integer", "text": "string", "position": "above | below | eol ?", "focus": { "ranges": [{ "start": "integer", "end": "integer?", "symbol": "string?", "occurrence": "integer?" }] } }
 ```
 - `focus` を渡すと、フォーカスも同時に当てる（1 回の RPC で済ませる）。形は `nvim_focus` の引数と同じ。
-- `text` は Markdown ではなくプレーンテキスト。改行で複数行にできる。
+- `text` は Markdown ではなくプレーンテキスト。改行で複数行にできる。`position` が `eol` のときは 1 行だけ。
 - dispatch：`annotate`
-- 結果：`annotation 3 added above print.go:306`（id は `nvim_annotation_update` / `_remove` で使う）
+- 結果：`annotation 3 added above print.go:306`、`eol` なら `annotation 3 added at the end of print.go:306`（一覧も同じ言い方。id は `nvim_annotation_update` / `_remove` で使う）
 
 ### `nvim_step_in` — 定義へジャンプする
 
