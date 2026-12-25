@@ -14,6 +14,15 @@ local function optional(value)
   return nil
 end
 
+-- Unlike `or`, this does not take false for an omitted argument.
+local function default(value, fallback)
+  value = optional(value)
+  if value == nil then
+    return fallback
+  end
+  return value
+end
+
 local function invalid(arg, reason)
   errors.raise("INVALID_ARGS", arg .. ": " .. reason, { arg = arg })
 end
@@ -71,7 +80,8 @@ local function absolute(file)
   end
   -- normalize() drops "dir/.." without looking whether dir is a symlink.
   if ("/" .. file .. "/"):find("/../", 1, true) then
-    file = vim.uv.fs_realpath(vim.fn.fnamemodify(file, ":p")) or file
+    file = vim.fn.fnamemodify(file, ":p")
+    return vim.uv.fs_realpath(file) or file
   end
   return vim.fs.normalize(file, { expand_env = false })
 end
@@ -183,14 +193,17 @@ local function loaded_buffer(path)
     end
   end
   -- Neovim uses one buffer per file, whatever the name: a symlink or a hard link.
-  local function identity(name)
-    local stat = vim.uv.fs_stat(name)
-    return stat and stat.dev .. ":" .. stat.ino or vim.fn.resolve(name)
+  local stat = vim.uv.fs_stat(path)
+  local function same_file(name)
+    local other = vim.uv.fs_stat(name)
+    if stat and other then
+      return stat.dev == other.dev and stat.ino == other.ino
+    end
+    return not stat and not other and vim.fn.resolve(name) == vim.fn.resolve(path)
   end
-  local wanted = identity(path)
   for _, buf in ipairs(bufs) do
     local name = nvim.nvim_buf_get_name(buf)
-    if name ~= "" and identity(name) == wanted then
+    if name ~= "" and same_file(name) then
       return buf
     end
   end
@@ -408,12 +421,21 @@ function M.redraw_annotations(buf)
     items[buf] = {}
   end
   for each, list in pairs(items) do
-    if state.hidden then
+    if state.hidden or #list == 0 then
       annot.erase(each)
+      state.drawn[each] = nil
     else
-      annot.draw(each, list, state.win)
+      state.drawn[each] = annot.draw(each, list, state.win)
     end
   end
+end
+
+--- Called on every redraw, so it has to be fast.
+---@param buf integer
+---@return boolean
+function M.annotations_are_stale(buf)
+  local drawn = state.drawn[buf]
+  return drawn ~= nil and annot.is_stale(buf, drawn, state.win)
 end
 
 local function check_text(text)
@@ -453,7 +475,7 @@ end
 function M.annotate(params)
   local line = integer("line", params.line)
   local text = check_text(params.text)
-  local above_or_below = optional(params.position) or "above"
+  local above_or_below = default(params.position, "above")
   if above_or_below ~= "above" and above_or_below ~= "below" then
     invalid("position", 'expected "above" or "below"')
   end
@@ -472,9 +494,7 @@ function M.annotate(params)
   state.annotations[id] =
     { buf = buf, extmark_id = annot.track(buf, line), text = text, position = above_or_below }
   state.win = win
-  if not state.hidden then
-    annot.open_folds(win, line)
-  end
+  annot.open_folds(win, line)
   M.redraw_annotations(buf)
   -- After drawing, so that the annotation's height counts for the view.
   if ranges then
@@ -528,7 +548,7 @@ function M.list_annotations(params)
 end
 
 local function check_scope(scope, allowed)
-  scope = optional(scope) or "all"
+  scope = default(scope, "all")
   if not vim.list_contains(allowed, scope) then
     invalid("scope", "expected one of " .. table.concat(allowed, ", "))
   end
