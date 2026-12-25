@@ -524,6 +524,19 @@ for _, method in ipairs({ "open", "read_range" }) do
   end
 end
 
+T["a missing file behind a symlink and .. is not replaced by another"] = function()
+  child.lua([[
+    vim.fn.mkdir(dir .. "/outside/src", "p")
+    vim.fn.mkdir(dir .. "/project")
+    vim.uv.fs_symlink(dir .. "/outside/src", dir .. "/project/link")
+    vim.fn.writefile({"project"}, dir .. "/project/main.lua")
+  ]])
+  eq(
+    child.lua_get([[rpc.dispatch("open", {file=dir .. "/project/link/../main.lua"}).error.code]]),
+    "FILE_NOT_FOUND"
+  )
+end
+
 T["a failed open creates no buffer"] = function()
   child.lua([[
     before = a.nvim_list_bufs()
