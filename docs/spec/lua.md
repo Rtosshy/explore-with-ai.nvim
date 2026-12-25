@@ -202,6 +202,20 @@ lua/explore_with_ai/
 - `state.hidden` を切り替え、すべてのバッファの表示用の名前空間を消すか、描き直す。位置の extmark は残すので、隠している間に行が動いてもずれない。
 - **隠している間に AI が `annotate` しても、隠したままにする**（ユーザーが隠したものを AI が戻さない）。`annotate` と `list_annotations` の戻り値に `hidden = true` を入れ、AI に分かるようにする。
 
+### キーマップ
+
+```lua
+require("explore_with_ai").setup({
+  keymaps = {
+    toggle_annotations = "<leader>ah", -- 解説の表示・非表示
+    clear = "<leader>ac",              -- 解説とフォーカスをすべて消す
+  },
+})
+```
+
+- 上の値が既定。値を `false` にするとそのキーだけを、`keymaps = false` で全部を登録しない。
+- ノーマルモードだけに `desc` 付きで登録する。同じキーにユーザーの割り当てがすでにあれば、上書きせずに登録しない（既定のキーのときだけ。`setup()` で指定されたキーは登録する）。
+
 ### 解説まわりの注意点
 
 | 問題 | 対応 |
