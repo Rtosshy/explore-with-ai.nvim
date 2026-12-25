@@ -61,13 +61,13 @@ nvim は開発シェルに入っておらず、PATH にあるものを使う。�
   - Codex のクレジットや利用上限が切れたら、agy の Gemini Carbon に同じ指示を渡し、切り替えたことをユーザーに伝える。
 
     ```sh
-    agy --model gemini-4-carbon-high --mode accept-edits --sandbox \
-      --settings '{"permissions":{"allow":["command(fmt)","command(vet)","command(test-go)"]}}' \
-      -p "$(cat 指示を書いたファイル)"
+    agy --model gemini-4-carbon-high --mode accept-edits --sandbox --dangerously-skip-permissions \
+      -p "$(cat 指示を書いたファイル)" < /dev/null
     ```
 
-    - 許可していないコマンドを使おうとすると、報告を出さずに終わる（終了コードは 0 のまま）。使ってよいコマンドを指示にも書き、終わったら必ず差分を見る。
-    - 許可はその回だけの `--settings` で渡す。`--dangerously-skip-permissions` は使わない。
+    - `--dangerously-skip-permissions` がないと、コマンドを使おうとした時点で、報告を出さずに終わる（終了コードは 0 のまま）。
+    - `< /dev/null` を付けないと、コマンドの実行中に止まったままになることがある。
+    - 確認なしで何でも実行できるので、その作業専用の worktree で動かし、変更してよい範囲とコミット・push の禁止を指示に書く。終わったら必ず差分を見る。
   - それ以外の理由で Codex が使えないときや、agy も使えないときは、黙って自分で実装せず、ユーザーに確認する。
 - **Codex・agy（実装を任された側）**: 渡された指示を自分で実装する。さらに別のエージェントを起動しない。コミットもしない。
 
