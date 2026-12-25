@@ -16,8 +16,8 @@ AI が起動中の Neovim を操作しながらコードリーディングを解
 
 ## 構成
 
-- `lua/read_with_ai/` … プラグイン本体。`rpc.lua` が唯一の入口（`rpc.dispatch`）、`core/` が部品。
-- `mcp/` … Go の MCP サーバー（`cmd/read-with-ai-mcp`、`internal/`）。
+- `lua/explore_with_ai/` … プラグイン本体。`rpc.lua` が唯一の入口（`rpc.dispatch`）、`core/` が部品。
+- `mcp/` … Go の MCP サーバー（`cmd/explore-with-ai-mcp`、`internal/`）。
 - `tests/` … Lua のテスト（mini.test）。`tests/<require のパス>/test_<モジュール>.lua`。
 - `bin/` … `build` の出力先（git 管理外）。
 
@@ -27,9 +27,9 @@ AI が起動中の Neovim を操作しながらコードリーディングを解
 
 - `precommit` … `fmt-check` → `vet` → `test-all`。**コミット前に必ず通す。**
 - `fmt` … Lua・Go・Nix を整形（treefmt）。
-- `test-lua [ファイル...]` … Lua のテスト。1 ファイルだけなら `test-lua tests/read_with_ai/test_init.lua`。
+- `test-lua [ファイル...]` … Lua のテスト。1 ファイルだけなら `test-lua tests/explore_with_ai/test_init.lua`。
 - `test-go` / `test-integration` … Go の単体テスト / 本物の nvim を起動するテスト。
-- `build` … `bin/read-with-ai-mcp` を作る。
+- `build` … `bin/explore-with-ai-mcp` を作る。
 
 nvim は開発シェルに入っておらず、PATH にあるものを使う。新しいファイルは `git add` しないと flake（`nix fmt`・`nix flake check`）から見えない。
 

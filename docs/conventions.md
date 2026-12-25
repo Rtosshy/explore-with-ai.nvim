@@ -19,7 +19,7 @@
 ### モジュールの形
 
 ```lua
----@class read_with_ai.core.nav
+---@class explore_with_ai.core.nav
 ---@field foo string
 local M = {}
 
@@ -33,7 +33,7 @@ return M
 ```
 
 - `local M = {}` に詰めて、最後に `return M`。
-- モジュールの表には `---@class` を付け、フィールドは `---@field` で宣言する。クラス名は `require` のパス（`read_with_ai.core.nav` など）にそろえる。
+- モジュールの表には `---@class` を付け、フィールドは `---@field` で宣言する。クラス名は `require` のパス（`explore_with_ai.core.nav` など）にそろえる。
   - 代入のたびに `---@type` を付けたり、型を付けるためだけに `M.x = nil` を書いたりしない。
 - 公開する関数には `---@param` と `---@return` を付ける。
 
@@ -47,7 +47,7 @@ return M
 ### 状態と表示
 
 - 状態は `state.lua` にだけ置く。ほかのモジュールは状態を持たない。
-- ユーザーのバッファを書き換えない。表示はすべて extmark で行い、役割ごとの名前空間（`read_with_ai_*`）に入れる。
+- ユーザーのバッファを書き換えない。表示はすべて extmark で行い、役割ごとの名前空間（`explore_with_ai_*`）に入れる。
 
 ### 行番号
 
@@ -55,11 +55,11 @@ return M
 
 ### テスト
 
-- テストフレームワークは [mini.test](https://github.com/nvim-mini/mini.test)。flake の input で固定していて、開発シェルが環境変数 `READ_WITH_AI_MINI_TEST` でパスを渡す。
-- `tests/<require のパスのディレクトリ>/test_<モジュール名>.lua` に置く（例：`read_with_ai.core.nav` → `tests/read_with_ai/core/test_nav.lua`）。mini.test は `tests/**/test_*.lua` を集める。
+- テストフレームワークは [mini.test](https://github.com/nvim-mini/mini.test)。flake の input で固定していて、開発シェルが環境変数 `EXPLORE_WITH_AI_MINI_TEST` でパスを渡す。
+- `tests/<require のパスのディレクトリ>/test_<モジュール名>.lua` に置く（例：`explore_with_ai.core.nav` → `tests/explore_with_ai/core/test_nav.lua`）。mini.test は `tests/**/test_*.lua` を集める。
 - 各テストは子プロセスの nvim（`MiniTest.new_child_neovim()`）で動かし、`pre_case` で `child.restart({ "-u", "tests/minimal_init.lua" })` してテスト間で状態を持ち越さない。
 - `tests/minimal_init.lua` は `runtimepath` を作り直す（リポジトリ・mini.test・nvim 本体だけにする）。ユーザーの nvim の設定やプラグインを読み込まないため。
-- 1ファイルだけ実行するときは `test-lua tests/read_with_ai/test_init.lua`。
+- 1ファイルだけ実行するときは `test-lua tests/explore_with_ai/test_init.lua`。
 - **単体テストはなるべく書き、1 つのテストが保証する範囲を小さくする**。分岐の多い処理は小さな関数に分け、関数ごとにテストする。失敗したときに、どの関数が悪いかがすぐ分かるように。
   - テストのためだけに公開する内部の関数は、名前を `_` で始め、`---@package` を付ける（例：`M._decode`）。モジュールの外からは呼ばない。`---@package` があれば、外のファイルから使ったときに lua-language-server が警告（`invisible`）を出す。
   - 内部の関数を呼ぶテストのファイルは、先頭に `---@diagnostic disable: invisible` を書く（意図して内部に触れていることを示す）。

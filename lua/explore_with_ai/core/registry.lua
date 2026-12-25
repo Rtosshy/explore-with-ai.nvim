@@ -1,7 +1,7 @@
 --- Publishes this Neovim's RPC socket so the MCP server can find it.
 ---
 --- Every running Neovim keeps its own file
----   stdpath("state")/read-with-ai/servers/<pid>.json
+---   stdpath("state")/explore-with-ai/servers/<pid>.json
 --- of the form
 ---   { "socket": "...", "pid": 123, "cwd": "...", "updated_at": 1766150000 }
 ---
@@ -10,21 +10,21 @@
 --- swapped in with a rename, so readers never see a half-written file.
 --- Files left behind by a crashed Neovim are not cleaned up here: the MCP
 --- server ignores files whose pid is not alive.
----@class read_with_ai.core.registry
+---@class explore_with_ai.core.registry
 local M = {}
 
----@class read_with_ai.core.registry.Entry
+---@class explore_with_ai.core.registry.Entry
 ---@field socket string
 ---@field pid integer
 ---@field cwd string
 ---@field updated_at integer Unix time in seconds of the last write (VimEnter, UIEnter, DirChanged or FocusGained).
 
-local augroup_name = "read_with_ai_registry"
+local augroup_name = "explore_with_ai_registry"
 
 --- The directory that holds one file per running Neovim.
 ---@return string
 function M.dir()
-  return vim.fs.joinpath(vim.fn.stdpath("state"), "read-with-ai", "servers")
+  return vim.fs.joinpath(vim.fn.stdpath("state"), "explore-with-ai", "servers")
 end
 
 --- This process's file.
@@ -42,7 +42,7 @@ end
 --- happens to be current when an event fires.
 ---@package
 ---@param socket string
----@return read_with_ai.core.registry.Entry
+---@return explore_with_ai.core.registry.Entry
 function M._entry(socket)
   return {
     socket = socket,
@@ -56,7 +56,7 @@ end
 --- never see a half-written file.
 ---@package
 ---@param path string
----@param entry read_with_ai.core.registry.Entry
+---@param entry explore_with_ai.core.registry.Entry
 function M._write(path, entry)
   -- Encode before opening, so a failure here leaves no temporary file.
   local text = vim.json.encode(entry)
@@ -117,7 +117,7 @@ end
 function M._guarded(fn)
   local ok, err = pcall(fn)
   if not ok then
-    vim.notify_once("read-with-ai: registry: " .. tostring(err), vim.log.levels.WARN)
+    vim.notify_once("explore-with-ai: registry: " .. tostring(err), vim.log.levels.WARN)
   end
 end
 

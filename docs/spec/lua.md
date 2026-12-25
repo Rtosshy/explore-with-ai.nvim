@@ -7,7 +7,7 @@ MCP から呼ばれる入口は `rpc.dispatch` だけ（[README.md](README.md) �
 ## モジュール構成
 
 ```
-lua/read_with_ai/
+lua/explore_with_ai/
 ├── init.lua          # setup()：ハイライト定義・autocmd・registry の開始・ユーザーコマンド
 ├── rpc.lua           # L3: dispatch(method, params)・hello・エラーの形をそろえる
 ├── api.lua           # L2: 公開 API（MCP ツールと 1 対 1）
@@ -25,7 +25,7 @@ lua/read_with_ai/
 
 - **バッファを変更しない**：使うのは extmark・ウィンドウローカルなオプション・カーソル移動だけ。`nvim_buf_set_lines` などは使わない。
 - **ユーザーの設定を壊さない**：ウィンドウオプションやfoldの設定は変更しない（折りたたみは保留中）。
-- **名前空間を役割ごとに分ける**：`read_with_ai_focus` / `read_with_ai_annot`。消すときは名前空間ごと消す。
+- **名前空間を役割ごとに分ける**：`explore_with_ai_focus` / `explore_with_ai_annot`。消すときは名前空間ごと消す。
 - **対象ウィンドウ**：AI が操作するウィンドウを `state.win` に固定する。最初は current window を使う。ユーザーが別のウィンドウへ移っても、AI はそのウィンドウを操作し続ける（`nvim_win_call` を使う）。
 - 描画後は `vim.cmd.redraw()` を実行する。ターミナルにフォーカスがなくても画面が更新されるようにするため。
 
@@ -69,12 +69,12 @@ lua/read_with_ai/
    - `occurrence` を省略すると、範囲の中で見つかったものを全部強調する。`occurrence = n` なら上から n 番目だけ。
    - 行をまたぐ `symbol` には対応しない。
    - **1 つでも見つからなければ（`occurrence` が見つかった数より大きい場合も）、何も描かずに失敗を返す**。`api` は `SYMBOL_NOT_FOUND` にし、見つかった数を `data` に入れる。
-2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`read_with_ai_focus` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。
+2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`explore_with_ai_focus` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。
 3. **ハイライトグループを定義する**（`define_highlights()`、`default = true`）。`setup()` を通らずに呼ばれても色が付くようにするため、毎回呼ぶ。
-4. **行を描く**：重なっている範囲と隣り合う範囲は 1 つにまとめ、範囲ごとに extmark を 1 個置き、`hl_group = "ReadWithAiFocusLine"` と `hl_eol = true` を付ける。
+4. **行を描く**：重なっている範囲と隣り合う範囲は 1 つにまとめ、範囲ごとに extmark を 1 個置き、`hl_group = "ExploreWithAiFocusLine"` と `hl_eol = true` を付ける。
    - `line_hl_group` は使わない。priority に関係なく、`hl_group` で付けた単語の強調より上に来て、単語の色を消してしまう。
    - extmark の終わりは、範囲の最後の行の**次の行の先頭**（0 始まりで `end_row = end`, `end_col = 0`）にする。`hl_eol` は、extmark の中に行末を含む行だけを行末より右まで塗るため。範囲がバッファの最後の行で終わっても、この位置はバッファの終わりとして受け付けられる。
-5. **単語を描く**：見つかった位置に `hl_group = "ReadWithAiFocusWord"` を付ける。
+5. **単語を描く**：見つかった位置に `hl_group = "ExploreWithAiFocusWord"` を付ける。
 6. **表示位置とカーソル**：最初の範囲だけを見て決める。
    - 最初の範囲の行が閉じた fold に隠れていれば、その行が見えるまで `:{行}foldopen` で 1 段ずつ開く。`zv` と違ってカーソルを動かさずに済む。
    - 最初の範囲が、すぐ上と下の仮想行も含めて**全部**画面に見えていれば、スクロールもカーソルも動かさない。見るのは縦方向だけで、`nowrap` で単語が画面の右に外れていても動かさない。
@@ -88,7 +88,7 @@ lua/read_with_ai/
      - スクロール：範囲が画面に収まるなら範囲の中央を画面の中央に、収まらなければ `start` が画面の上になるように `topline` を設定する。
      - `scrolloff` があると、`start` を画面の一番上にしても nvim がその分だけ上へ戻す。範囲の上に数行の文脈が見える動きとして受け入れる（ウィンドウのオプションは変えない）。
    - **高さは仮想行（解説）と折り返しも含めて計算する**。`nvim_win_text_height(win, {start_row, end_row})` を使えば、仮想行を含んだ画面上の行数が取れる。
-7. `priority`：`ReadWithAiFocusLine` は treesitter のハイライト（100）より高い 200、`ReadWithAiFocusWord` はそれより高い 210。
+7. `priority`：`ExploreWithAiFocusLine` は treesitter のハイライト（100）より高い 200、`ExploreWithAiFocusWord` はそれより高い 210。
 8. `vim.cmd.redraw()` する。
 9. 戻り値（`core/focus.apply(win, ranges)`）
    - 成功：描いた範囲と、強調した単語の位置。`{ ranges = { { start, end, words = { { line, col, end_col } } } } }`。範囲は渡された順のまま（まとめる前のもの）で、`start` / `end` は名前付きのフィールド、`words` の要素は順番で持つ（`line` は 1 始まり、`col` は 0 始まりのバイト位置、`end_col` はその次の位置）。`symbol` のない範囲の `words` は空。`state.current` と、あとで印（#76）にするときに使う。
@@ -160,26 +160,26 @@ view = {
 4. treesitter で、定義位置から親をたどって関数のノード（`function_declaration` / `method_declaration` / `func_literal` など）を見つける。その `body` フィールドの `{` と `}` の内側の行を、展開の中身にする。
 5. 中身の行を `rows` のカーソル行の直後に挿入する（新しい id を `path` に追加する）。
 6. ビュー全体を描き直す：`modifiable` を一時的にオンにして `nvim_buf_set_lines` → オフに戻す。名前空間をクリアしてから、各行に次の extmark を付け直す。
-   - `line_hl_group`：深さごとの背景色（`ReadWithAiExp1` 〜 `ReadWithAiExp5`）
+   - `line_hl_group`：深さごとの背景色（`ExploreWithAiExp1` 〜 `ExploreWithAiExp5`）
    - `virt_text_pos = "inline"`：`pad` ぶんの空白と、深さぶんの `│`
    - 展開の先頭行には、`virt_lines_above` で見出し（`┌─ 関数名  ファイル:行`）
 
 **閉じる手順**：`path` にその展開の id を含む行をすべて取り除き、描き直す。
 
-**`statuscolumn`（B）**：`%!v:lua.require'read_with_ai'.stc()` を設定し、`rows[v:lnum].lnum`（元のファイルの行番号）を表示する。`v:virtnum ~= 0`（見出しの仮想行）のときは空白にする。展開した行は色を変える。ウィンドウとバッファの組み合わせにだけ効くよう、`vim.wo[win][0]` で設定する。`q` で戻るときに元の値へ戻す。
+**`statuscolumn`（B）**：`%!v:lua.require'explore_with_ai'.stc()` を設定し、`rows[v:lnum].lnum`（元のファイルの行番号）を表示する。`v:virtnum ~= 0`（見出しの仮想行）のときは空白にする。展開した行は色を変える。ウィンドウとバッファの組み合わせにだけ効くよう、`vim.wo[win][0]` で設定する。`q` で戻るときに元の値へ戻す。
 
 ## ハイライトグループ（`default = true` で定義し、ユーザーが上書きできるようにする）
 
 | グループ | 用途 | 初期値の案 |
 |---|---|---|
-| `ReadWithAiFocusLine` | フォーカス範囲の行の背景 | `Normal` の `bg` を少しだけ明るく（ライトテーマなら暗く）した色を計算する。`CursorLine` と同じ色にならないようにずらす。cterm の色は `CursorLine` のものを写す。`Normal` に `bg` がない（透過の端末など）ときは `CursorLine` にリンク |
-| `ReadWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字（cterm の色も付ける） |
-| `ReadWithAiAnnotation` | 解説 | 緑系のイタリック |
-| `ReadWithAiAnnotationSign` | 解説の先頭の目印 | `DiagnosticInfo` にリンク |
+| `ExploreWithAiFocusLine` | フォーカス範囲の行の背景 | `Normal` の `bg` を少しだけ明るく（ライトテーマなら暗く）した色を計算する。`CursorLine` と同じ色にならないようにずらす。cterm の色は `CursorLine` のものを写す。`Normal` に `bg` がない（透過の端末など）ときは `CursorLine` にリンク |
+| `ExploreWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字（cterm の色も付ける） |
+| `ExploreWithAiAnnotation` | 解説 | 緑系のイタリック |
+| `ExploreWithAiAnnotationSign` | 解説の先頭の目印 | `DiagnosticInfo` にリンク |
 
-カラースキームを切り替えても消えないように、`ColorScheme` と `OptionSet background` の autocmd で定義し直す（カラースキームを指定していないと、`background` を変えても `ColorScheme` は発火しない）。`ReadWithAiFocusLine` の色もここで計算し直す。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
+カラースキームを切り替えても消えないように、`ColorScheme` と `OptionSet background` の autocmd で定義し直す（カラースキームを指定していないと、`background` を変えても `ColorScheme` は発火しない）。`ExploreWithAiFocusLine` の色もここで計算し直す。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
 
-`ReadWithAiFocusLine` の計算した色は、内部用のグループ `ReadWithAiFocusLineAuto` に `default` なしで入れ、`ReadWithAiFocusLine` は `default = true` でそこへリンクする。`default = true` の定義は前の定義を置き換えないので、色を直接入れると、背景が変わっても古い色が残ってしまうため。ユーザーが上書きするのは `ReadWithAiFocusLine` のほうで、そうすればリンクごと置き換わる。
+`ExploreWithAiFocusLine` の計算した色は、内部用のグループ `ExploreWithAiFocusLineAuto` に `default` なしで入れ、`ExploreWithAiFocusLine` は `default = true` でそこへリンクする。`default = true` の定義は前の定義を置き換えないので、色を直接入れると、背景が変わっても古い色が残ってしまうため。ユーザーが上書きするのは `ExploreWithAiFocusLine` のほうで、そうすればリンクごと置き換わる。
 
 `termguicolors` の値は見ず、GUI の色と cterm の色を 1 つの定義に両方入れる。nvim は端末の応答を待って、`setup()` より後に `termguicolors` をオンにすることがある。オンになった時点で定義し直さなくても、正しい色が出るようにするため。
 

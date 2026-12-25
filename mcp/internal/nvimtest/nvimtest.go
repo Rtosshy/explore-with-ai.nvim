@@ -1,5 +1,5 @@
-// Package nvimtest starts a headless Neovim with the read-with-ai plugin on its
-// runtimepath, for integration tests.
+// Package nvimtest starts a headless Neovim with the explore-with-ai plugin
+// on its runtimepath, for integration tests.
 //
 // It is test-only. It hands out *nvim.Nvim directly; production code must keep
 // go-client types inside internal/nvimconn.
@@ -47,7 +47,7 @@ func Start(t testing.TB) *Instance {
 	}
 
 	// Unix socket paths are limited (~104 bytes on macOS), so avoid t.TempDir().
-	dir, err := os.MkdirTemp("", "rwai")
+	dir, err := os.MkdirTemp("", "ewai")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,9 +9,9 @@
 
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 
-local mini_test = vim.env.READ_WITH_AI_MINI_TEST
+local mini_test = vim.env.EXPLORE_WITH_AI_MINI_TEST
 if mini_test == nil or mini_test == "" then
-  io.stderr:write("READ_WITH_AI_MINI_TEST is not set; run the tests inside `nix develop`\n")
+  io.stderr:write("EXPLORE_WITH_AI_MINI_TEST is not set; run the tests inside `nix develop`\n")
   vim.cmd("cquit 1")
 end
 

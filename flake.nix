@@ -1,5 +1,5 @@
 {
-  description = "read-with-ai.nvim development environment";
+  description = "explore-with-ai.nvim development environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -48,7 +48,7 @@
       in
       {
         devShells.default = pkgs.devshell.mkShell {
-          name = "read-with-ai";
+          name = "explore-with-ai";
 
           packages = with pkgs; [
             # Go (MCP server)
@@ -81,7 +81,7 @@
             }
             # Read by tests/minimal_init.lua to put mini.test on runtimepath.
             {
-              name = "READ_WITH_AI_MINI_TEST";
+              name = "EXPLORE_WITH_AI_MINI_TEST";
               value = "${mini-test}";
             }
           ];
@@ -138,8 +138,8 @@
             {
               category = "build";
               name = "build";
-              help = "build the MCP server into bin/read-with-ai-mcp";
-              command = ''cd "$PRJ_ROOT/mcp" && go build -o ../bin/read-with-ai-mcp ./cmd/read-with-ai-mcp'';
+              help = "build the MCP server into bin/explore-with-ai-mcp";
+              command = ''cd "$PRJ_ROOT/mcp" && go build -o ../bin/explore-with-ai-mcp ./cmd/explore-with-ai-mcp'';
             }
             {
               category = "check";

@@ -1,11 +1,11 @@
 --- Highlights the ranges the AI is talking about: a background on their lines,
 --- and a stronger highlight on chosen symbols.
 --- Holds no state; see docs/spec/lua.md (focus).
----@class read_with_ai.core.focus
+---@class explore_with_ai.core.focus
 ---@field ns integer the namespace of every focus extmark
 local M = {}
 
-M.ns = vim.api.nvim_create_namespace("read_with_ai_focus")
+M.ns = vim.api.nvim_create_namespace("explore_with_ai_focus")
 
 -- Above treesitter's highlights (100); the symbol above the line background.
 local PRIORITY_LINE = 200
@@ -130,7 +130,7 @@ function M._draw_lines(buf, merged)
     vim.api.nvim_buf_set_extmark(buf, M.ns, r[1] - 1, 0, {
       end_row = r[2],
       end_col = 0,
-      hl_group = "ReadWithAiFocusLine",
+      hl_group = "ExploreWithAiFocusLine",
       hl_eol = true,
       priority = PRIORITY_LINE,
     })
@@ -145,7 +145,7 @@ function M._draw_words(buf, words)
   for _, w in ipairs(words) do
     vim.api.nvim_buf_set_extmark(buf, M.ns, w[1] - 1, w[2], {
       end_col = w[3],
-      hl_group = "ReadWithAiFocusWord",
+      hl_group = "ExploreWithAiFocusWord",
       priority = PRIORITY_WORD,
     })
   end
@@ -209,13 +209,13 @@ function M.define_highlights()
       cterm = cursorline.cterm,
     }
   end
-  vim.api.nvim_set_hl(0, "ReadWithAiFocusLineAuto", line)
+  vim.api.nvim_set_hl(0, "ExploreWithAiFocusLineAuto", line)
   vim.api.nvim_set_hl(
     0,
-    "ReadWithAiFocusLine",
-    { default = true, link = "ReadWithAiFocusLineAuto" }
+    "ExploreWithAiFocusLine",
+    { default = true, link = "ExploreWithAiFocusLineAuto" }
   )
-  vim.api.nvim_set_hl(0, "ReadWithAiFocusWord", {
+  vim.api.nvim_set_hl(0, "ExploreWithAiFocusWord", {
     default = true,
     fg = "#000000",
     bg = "#ff9e3b",
@@ -480,30 +480,30 @@ function M._show(win, first, last, word)
   end)
 end
 
----@class read_with_ai.core.focus.Range
+---@class explore_with_ai.core.focus.Range
 ---@field start integer 1-based
 ---@field end? integer inclusive, defaults to start
 ---@field symbol? string
 ---@field occurrence? integer
 
----@class read_with_ai.core.focus.AppliedRange
+---@class explore_with_ai.core.focus.AppliedRange
 ---@field start integer
 ---@field end integer
 ---@field words integer[][] { line, start_col, end_col } as _find_symbol returns them
 
----@class read_with_ai.core.focus.Result
----@field ranges read_with_ai.core.focus.AppliedRange[] in the caller's order
+---@class explore_with_ai.core.focus.Result
+---@field ranges explore_with_ai.core.focus.AppliedRange[] in the caller's order
 
----@class read_with_ai.core.focus.Miss
+---@class explore_with_ai.core.focus.Miss
 ---@field index integer 1-based index of the first range that missed
 ---@field symbol string
 ---@field found integer
 
 --- Replaces the previous focus and brings the first range into view.
 ---@param win integer window ID, or 0 for the current window
----@param ranges read_with_ai.core.focus.Range[]
----@return read_with_ai.core.focus.Result? result
----@return read_with_ai.core.focus.Miss? miss
+---@param ranges explore_with_ai.core.focus.Range[]
+---@return explore_with_ai.core.focus.Result? result
+---@return explore_with_ai.core.focus.Miss? miss
 function M.apply(win, ranges)
   local buf = vim.api.nvim_win_get_buf(win)
   local applied, spans = {}, {}

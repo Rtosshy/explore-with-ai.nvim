@@ -32,7 +32,7 @@ func DefaultDir() (string, error) {
 		}
 		state = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(state, "nvim", "read-with-ai", "servers"), nil
+	return filepath.Join(state, "nvim", "explore-with-ai", "servers"), nil
 }
 
 // Candidates returns live Neovims at or above cwd, newest first,

@@ -1,6 +1,6 @@
 ---@diagnostic disable: invisible
--- Tests for lua/read_with_ai/core/registry.lua. tests/minimal_init.lua points
--- stdpath("state") at a fresh temporary directory for each child.
+-- Tests for lua/explore_with_ai/core/registry.lua. tests/minimal_init.lua
+-- points stdpath("state") at a fresh temporary directory for each child.
 --
 -- Each internal step (registry._*) has its own unit tests, so a failure points
 -- at one small function. register() / unregister() / start() tests check only
@@ -67,7 +67,7 @@ local T = MiniTest.new_set({
       -- The child has no UI attached, so _has_ui() is replaced by a switch
       -- (_G.has_ui) that the tests turn off when they need "no UI".
       child.lua([[
-        registry = require("read_with_ai.core.registry")
+        registry = require("explore_with_ai.core.registry")
         real_has_ui = registry._has_ui
         _G.has_ui = true
         registry._has_ui = function() return _G.has_ui end
@@ -82,7 +82,7 @@ local T = MiniTest.new_set({
 T["dir() is under stdpath('state')"] = function()
   eq(
     child.lua_get("registry.dir()"),
-    child.lua_get([[vim.fn.stdpath("state") .. "/read-with-ai/servers"]])
+    child.lua_get([[vim.fn.stdpath("state") .. "/explore-with-ai/servers"]])
   )
 end
 
@@ -244,7 +244,7 @@ T["_guarded()"]["turns an error into a warning instead of raising"] = function()
   eq(child.lua_get([[pcall(registry._guarded, function() error("boom", 0) end)]]), true)
   eq(
     child.lua_get("_G.warnings"),
-    { { "read-with-ai: registry: boom", child.lua_get("vim.log.levels.WARN") } }
+    { { "explore-with-ai: registry: boom", child.lua_get("vim.log.levels.WARN") } }
   )
 end
 
@@ -392,7 +392,7 @@ end
 T["start()"]["does not register autocmds twice"] = function()
   child.lua("registry.start()")
   child.lua("registry.start()")
-  local n = child.lua_get([[#vim.api.nvim_get_autocmds({ group = "read_with_ai_registry" })]])
+  local n = child.lua_get([[#vim.api.nvim_get_autocmds({ group = "explore_with_ai_registry" })]])
   -- VimEnter, UIEnter, FocusGained, DirChanged (global), DirChanged (auto),
   -- UILeave, VimLeavePre
   eq(n, 7)
