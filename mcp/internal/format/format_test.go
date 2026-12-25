@@ -84,11 +84,14 @@ func TestError(t *testing.T) {
 
 func TestNextHint(t *testing.T) {
 	for _, tt := range []struct{ tool, suggested string }{
-		{"nvim_where", "nvim_read"},
+		{"nvim_where", "nvim_focus"},
 		{"nvim_read", "nvim_focus"},
 		{"nvim_open", "nvim_annotate"},
 		{"nvim_focus", "nvim_annotate"},
-		{"nvim_annotate", "nvim_annotation_list"},
+		{"nvim_annotate", "nvim_step_in"},
+		{"nvim_step_in", "nvim_step_out"},
+		{"nvim_step_out", "nvim_focus"},
+		{"nvim_references", "nvim_open"},
 		{"nvim_annotation_update", "nvim_annotation_list"},
 		{"nvim_annotation_remove", "nvim_where"},
 		{"nvim_annotation_list", "nvim_annotation_update"},
@@ -104,7 +107,7 @@ func TestNextHint(t *testing.T) {
 }
 
 func TestNextHintUnknownTool(t *testing.T) {
-	if got := NextHint("nvim_step_in"); got != "" {
+	if got := NextHint("nvim_unknown"); got != "" {
 		t.Fatalf("NextHint() = %q, want empty string", got)
 	}
 }
@@ -115,13 +118,16 @@ func TestHintsOnlyNameAvailableTools(t *testing.T) {
 		NextHint("nvim_where"), NextHint("nvim_read"), NextHint("nvim_open"), NextHint("nvim_focus"),
 		NextHint("nvim_annotate"), NextHint("nvim_annotation_list"), NextHint("nvim_annotation_update"),
 		NextHint("nvim_annotation_remove"), NextHint("nvim_clear"),
+		NextHint("nvim_step_in"), NextHint("nvim_step_out"), NextHint("nvim_references"),
+		Error("NO_LSP", ""), Error("NO_DEFINITION", ""), Error("AMBIGUOUS", ""), Error("STACK_EMPTY", ""), Error("LSP_TIMEOUT", ""),
 		Error("NOT_CONNECTED", ""), Error("PROTOCOL_MISMATCH", ""), Error("INVALID_ARGS", ""),
 		Error("FILE_NOT_FOUND", ""), Error("SYMBOL_NOT_FOUND", ""),
 	} {
 		for _, tool := range toolName.FindAllString(hint, -1) {
 			switch tool {
 			case "nvim_where", "nvim_read", "nvim_open", "nvim_focus",
-				"nvim_annotate", "nvim_annotation_list", "nvim_annotation_update", "nvim_annotation_remove", "nvim_clear":
+				"nvim_annotate", "nvim_annotation_list", "nvim_annotation_update", "nvim_annotation_remove", "nvim_clear",
+				"nvim_step_in", "nvim_step_out", "nvim_references":
 			default:
 				t.Errorf("unexpected tool %q in %q", tool, hint)
 			}

@@ -81,12 +81,13 @@ func TestErrorDetail(t *testing.T) {
 func TestFormattersAcceptOddResults(t *testing.T) {
 	odd := []any{nil, "x", true, -1.5, math.MaxFloat64, uint64(math.MaxUint64), []any{nil, 1}, fields{"start": "x"}}
 	for name, render := range map[string]func(_, _ map[string]any) string{
+		"step_in": StepIn, "step_out": StepOut, "references": References,
 		"where": Where, "read": Read, "open": Open, "focus": Focus,
 		"annotate": Annotate, "list": AnnotationList, "update": AnnotationUpdate, "remove": AnnotationRemove, "clear": Clear,
 	} {
 		for _, value := range odd {
 			result := fields{}
-			for _, key := range []string{"file", "line", "symbol", "word", "focus", "ranges", "lines", "start", "end", "next", "total", "annotations", "hidden", "id", "text", "position", "scope"} {
+			for _, key := range []string{"file", "line", "symbol", "word", "focus", "ranges", "lines", "start", "end", "next", "total", "annotations", "hidden", "id", "text", "position", "scope", "depth", "references"} {
 				result[key] = value
 			}
 			if got := render(result, result); strings.TrimSpace(got) == "" {
@@ -146,6 +147,47 @@ func TestClear(t *testing.T) {
 	} {
 		if got := Clear(tt.args, nil); got != tt.want {
 			t.Errorf("Clear(%v) = %q, want %q", tt.args, got, tt.want)
+		}
+	}
+}
+
+func TestStepInTruncatedRange(t *testing.T) {
+	got := StepIn(nil, fields{"file": "a.go", "line": int64(10), "depth": uint64(2),
+		"start": int64(9), "lines": []any{"// f", "func f() {"}, "next": int64(11)})
+	const want = "→ a.go:10, depth 2\n 9│// f\n10│func f() {\ncut here: call nvim_read with start = 11 for the rest"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestStepOutRestoredFocus(t *testing.T) {
+	got := StepOut(nil, fields{"file": "main.go", "line": int64(7), "symbol": "main", "depth": int64(1),
+		"focus": fields{"file": "main.go", "ranges": []any{fields{"start": int64(6), "end": int64(8)}, fields{"start": int64(10)}}}})
+	if got != "← main.go:7 (func main), depth 1\nfocus: 6-8, 10" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestReferencesTruncated(t *testing.T) {
+	got := References(nil, fields{"total": int64(110), "references": []any{
+		fields{"file": "a.go", "line": int64(2), "text": "\tf()  "},
+		fields{"file": "b.go", "line": int64(3), "text": "  return f()"},
+	}})
+	if got != "110 references (2 shown)\na.go:2: f()\nb.go:3: return f()" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestReferencesEmpty(t *testing.T) {
+	if got := References(nil, fields{"total": int64(0), "references": []any{}}); got != "0 references" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestAmbiguousOddCandidates(t *testing.T) {
+	for _, data := range []any{nil, "x", fields{"candidates": true}, fields{"candidates": []any{nil, 1, "x"}}} {
+		if got := ErrorDetail("AMBIGUOUS", data); got != "" {
+			t.Errorf("got %q for %v", got, data)
 		}
 	}
 }
