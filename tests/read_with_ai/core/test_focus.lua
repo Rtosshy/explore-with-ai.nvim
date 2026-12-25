@@ -662,4 +662,143 @@ T["_show()"]["only opens the fold when the range is then on screen"] = function(
   eq(child.fn.foldclosed(6), -1)
 end
 
+T["apply()"] = MiniTest.new_set()
+
+T["apply()"]["merges overlapping line highlights and draws each range's words"] = function()
+  fill_buffer(8)
+  child.lua([[
+    focus.apply(0, {
+      { start = 2, ["end"] = 4, symbol = "3" },
+      { start = 4, ["end"] = 5, symbol = "5" },
+      { start = 8 },
+    })
+  ]])
+  eq(focus_marks(), {
+    { 1, 0, 5, 0, "ReadWithAiFocusLine", true, 200 },
+    { 2, 5, 2, 6, "ReadWithAiFocusWord", false, 210 },
+    { 4, 5, 4, 6, "ReadWithAiFocusWord", false, 210 },
+    { 7, 0, 8, 0, "ReadWithAiFocusLine", true, 200 },
+  })
+end
+
+T["apply()"]["returns unmerged ranges and their words in the caller's order"] = function()
+  fill_buffer(5)
+  local result = child.lua([[
+    return focus.apply(0, {
+      { start = 4, ["end"] = 5, symbol = "line" },
+      { start = 2, ["end"] = 4 },
+      { start = 1, symbol = "1" },
+    })
+  ]])
+  eq(result, {
+    ranges = {
+      { start = 4, ["end"] = 5, words = { { 4, 0, 4 }, { 5, 0, 4 } } },
+      { start = 2, ["end"] = 4, words = {} },
+      { start = 1, ["end"] = 1, words = { { 1, 5, 6 } } },
+    },
+  })
+end
+
+T["apply()"]["selects the requested occurrence"] = function()
+  fill_buffer(5)
+  local result = child.lua([[
+    return focus.apply(0, { { start = 2, ["end"] = 5, symbol = "line", occurrence = 2 } })
+  ]])
+  eq(result.ranges[1].words, { { 3, 0, 4 } })
+end
+
+T["apply()"]["replaces the previous highlights"] = function()
+  fill_buffer(5)
+  child.lua([[
+    focus.apply(0, { { start = 2, symbol = "2" } })
+    focus.apply(0, { { start = 4 } })
+  ]])
+  eq(focus_marks(), { { 3, 0, 4, 0, "ReadWithAiFocusLine", true, 200 } })
+end
+
+T["apply()"]["removes the previous highlights in another buffer"] = function()
+  fill_buffer(5)
+  local buf = child.api.nvim_get_current_buf()
+  child.lua([[focus.apply(0, { { start = 2, symbol = "2" } })]])
+  child.cmd("new")
+  child.lua("focus.apply(0, { { start = 1 } })")
+  eq(child.lua_get("vim.api.nvim_buf_get_extmarks(..., focus.ns, 0, -1, {})", { buf }), {})
+end
+
+local function check_miss(second, found)
+  fill_buffer(100)
+  child.cmd("set foldmethod=manual | 50,60fold")
+  child.api.nvim_win_set_cursor(0, { 2, 3 })
+  child.lua([[focus.apply(0, { { start = 3, symbol = "3" } })]])
+  local marks, previous = focus_marks(), view()
+  local got = child.lua(
+    [[
+    local result, miss = focus.apply(0, {
+      { start = 55, symbol = "55" },
+      ...,
+      { start = 1, symbol = "missing" },
+    })
+    return { result == nil, miss }
+  ]],
+    { second }
+  )
+  eq(got, { true, { index = 2, symbol = second.symbol, found = found } })
+  eq(focus_marks(), marks)
+  eq(view(), previous)
+  eq(child.fn.foldclosed(55), 50)
+end
+
+T["apply()"]["leaves the previous focus intact when the second symbol is missing"] = function()
+  check_miss({ start = 2, symbol = "absent" }, 0)
+end
+
+T["apply()"]["leaves the previous focus intact when the occurrence is too large"] = function()
+  check_miss({ start = 2, ["end"] = 3, symbol = "line", occurrence = 3 }, 2)
+end
+
+T["apply()"]["follows the first range and its first word even when another range is above"] = function()
+  fill_buffer(100)
+  child.api.nvim_buf_set_lines(0, 50, 51, false, { "if err then err" })
+  child.lua([[
+    focus.apply(0, { { start = 50, ["end"] = 52, symbol = "err" }, { start = 2 } })
+  ]])
+  local got = view()
+  eq({ got[2], got[3] }, { 51, 3 })
+  eq(got[1] <= 50 and child.fn.line("w$") >= 52, true)
+end
+
+T["apply()"]["targets another window's buffer without moving the current cursor"] = function()
+  fill_buffer(100)
+  local target = child.api.nvim_get_current_win()
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("new")
+  local current = child.api.nvim_get_current_win()
+  child.lua([[focus.apply(..., { { start = 60, symbol = "60" } })]], { target })
+  eq(child.lua_get("#vim.api.nvim_buf_get_extmarks(..., focus.ns, 0, -1, {})", { buf }), 2)
+  eq(child.api.nvim_win_get_cursor(target), { 60, 5 })
+  eq(child.api.nvim_get_current_win(), current)
+  eq(child.api.nvim_win_get_cursor(current), { 1, 0 })
+  eq(focus_marks(), {})
+end
+
+T["apply()"]["defines both highlight groups without setup()"] = function()
+  child.lua("focus.apply(0, { { start = 1 } })")
+  eq(next(get_hl("ReadWithAiFocusLine")) ~= nil, true)
+  eq(next(get_hl("ReadWithAiFocusWord")) ~= nil, true)
+end
+
+T["apply()"]["leaves the buffer unmodified and the undo history intact"] = function()
+  fill_buffer(100)
+  child.bo.modified = false
+  local seq = child.fn.undotree().seq_last
+  child.lua([[focus.apply(0, { { start = 50, symbol = "50" } })]])
+  eq({ child.bo.modified, child.fn.undotree().seq_last }, { false, seq })
+end
+
+T["apply()"]["leaves the caller's ranges unchanged"] = function()
+  fill_buffer(5)
+  local ranges = { { start = 4, symbol = "4" }, { start = 2, ["end"] = 5 } }
+  eq(child.lua("local ranges = ...; focus.apply(0, ranges); return ranges", { ranges }), ranges)
+end
+
 return T

@@ -430,4 +430,59 @@ function M._show(win, first, last, word)
   end)
 end
 
+---@class read_with_ai.core.focus.Range
+---@field start integer 1-based
+---@field end? integer inclusive, defaults to start
+---@field symbol? string
+---@field occurrence? integer
+
+---@class read_with_ai.core.focus.AppliedRange
+---@field start integer
+---@field end integer
+---@field words integer[][] { line, start_col, end_col } as _find_symbol returns them
+
+---@class read_with_ai.core.focus.Result
+---@field ranges read_with_ai.core.focus.AppliedRange[] in the caller's order
+
+---@class read_with_ai.core.focus.Miss
+---@field index integer 1-based index of the first range that missed
+---@field symbol string
+---@field found integer
+
+--- Replaces the previous focus and brings the first range into view.
+---@param win integer window ID, or 0 for the current window
+---@param ranges read_with_ai.core.focus.Range[]
+---@return read_with_ai.core.focus.Result? result
+---@return read_with_ai.core.focus.Miss? miss
+function M.apply(win, ranges)
+  local buf = vim.api.nvim_win_get_buf(win)
+  local applied, spans = {}, {}
+  -- A miss must leave the previous focus and the window untouched.
+  for i, r in ipairs(ranges) do
+    local last = r["end"] or r.start
+    local words = {}
+    if r.symbol ~= nil then
+      local lines = vim.api.nvim_buf_get_lines(buf, r.start - 1, last, true)
+      local matches, found = M._find_symbol(lines, r.start, r.symbol, r.occurrence)
+      if matches == nil then
+        return nil, { index = i, symbol = r.symbol, found = found }
+      end
+      words = matches
+    end
+    applied[i] = { start = r.start, ["end"] = last, words = words }
+    spans[i] = { r.start, last }
+  end
+
+  M.clear()
+  M.define_highlights()
+  M._draw_lines(buf, M._merge_ranges(spans))
+  for _, r in ipairs(applied) do
+    M._draw_words(buf, r.words)
+  end
+  local first = applied[1]
+  M._show(win, first.start, first["end"], first.words[1])
+  vim.cmd.redraw()
+  return { ranges = applied }
+end
+
 return M

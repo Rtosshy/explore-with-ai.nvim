@@ -89,7 +89,9 @@ lua/read_with_ai/
    - **高さは仮想行（解説）と折り返しも含めて計算する**。`nvim_win_text_height(win, {start_row, end_row})` を使えば、仮想行を含んだ画面上の行数が取れる。
 7. `priority`：`ReadWithAiFocusLine` は treesitter のハイライト（100）より高い 200、`ReadWithAiFocusWord` はそれより高い 210。
 8. `vim.cmd.redraw()` する。
-9. 戻り値：描いた範囲と、強調した単語の位置（`{ ranges = { { start, end, words = { { line, col, end_col } } } } }`）。`state.current` と、あとで印（#76）にするときに使う。
+9. 戻り値（`core/focus.apply(win, ranges)`）
+   - 成功：描いた範囲と、強調した単語の位置。`{ ranges = { { start, end, words = { { line, col, end_col } } } } }`。範囲は渡された順のまま（まとめる前のもの）で、`start` / `end` は名前付きのフィールド、`words` の要素は順番で持つ（`line` は 1 始まり、`col` は 0 始まりのバイト位置、`end_col` はその次の位置）。`symbol` のない範囲の `words` は空。`state.current` と、あとで印（#76）にするときに使う。
+   - 失敗：`nil, { index, symbol, found }`。`index` は単語が見つからなかった最初の範囲が何番目か（1 始まり）、`found` はその範囲で見つかった数。前のハイライト・表示位置・カーソル・fold はそのまま残る。
 
 **同じバッファを開いている別のウィンドウ**：extmark はバッファに付くので、そちらにもハイライトが出る。ウィンドウを限定する `nvim__ns_set` は実験的な API なので、いまは使わない。
 
