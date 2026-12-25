@@ -14,7 +14,7 @@ lua/read_with_ai/
 ├── state.lua         # 状態（AI が操作するウィンドウ・ジャンプ履歴・フォーカス・解説）
 └── core/             # L1
     ├── nav.lua       # LSP 定義・参照、ファイルを開く、treesitter で関数の範囲
-    ├── focus.lua     # フォーカスのハイライト・dim・スクロール位置
+    ├── focus.lua     # フォーカスのハイライト・スクロール位置
     ├── annot.lua     # 解説（virt_lines）の追加・更新・削除・再描画
     ├── layout.lua    # 折り返し・表示幅の計算（純粋関数）
     ├── view.lua      # 展開ビュー（行のリスト・展開・閉じる・描き直し・位置の変換）
@@ -25,7 +25,7 @@ lua/read_with_ai/
 
 - **バッファを変更しない**：使うのは extmark・ウィンドウローカルなオプション・カーソル移動だけ。`nvim_buf_set_lines` などは使わない。
 - **ユーザーの設定を壊さない**：ウィンドウオプションやfoldの設定は変更しない（折りたたみは保留中）。
-- **名前空間を役割ごとに分ける**：`read_with_ai_focus` / `read_with_ai_dim` / `read_with_ai_annot`。消すときは名前空間ごと消す。
+- **名前空間を役割ごとに分ける**：`read_with_ai_focus` / `read_with_ai_annot`。消すときは名前空間ごと消す。
 - **対象ウィンドウ**：AI が操作するウィンドウを `state.win` に固定する。最初は current window を使う。ユーザーが別のウィンドウへ移っても、AI はそのウィンドウを操作し続ける（`nvim_win_call` を使う）。
 - 描画後は `vim.cmd.redraw()` を実行する。ターミナルにフォーカスがなくても画面が更新されるようにするため。
 
@@ -57,7 +57,7 @@ lua/read_with_ai/
 ### `references(symbol?)`
 - `textDocument/references` を同期で取得し、`{file, line, text}[]` を返す。移動はしない。
 
-### `focus(ranges, opts?)`
+### `focus(ranges)`
 
 `ranges` は `{ start, end?, symbol?, occurrence? }` のリスト（1 始まり、`end` を省略すると `start` と同じ行）。最初の範囲を「主役」として扱う。
 
@@ -69,12 +69,11 @@ lua/read_with_ai/
    - `occurrence` を省略すると、範囲の中で見つかったものを全部強調する。`occurrence = n` なら上から n 番目だけ。
    - 行をまたぐ `symbol` には対応しない。
    - **1 つでも見つからなければ（`occurrence` が見つかった数より大きい場合も）、何も描かずに失敗を返す**。`api` は `SYMBOL_NOT_FOUND` にし、見つかった数を `data` に入れる。
-2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`read_with_ai_focus` と `read_with_ai_dim` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。
+2. **前のハイライトを消す**：読み込み済みのバッファすべてで、`read_with_ai_focus` の名前空間をクリアする。どこに描いたかを覚えておかなくてよく、state が壊れていても古いハイライトが残らない。
 3. **ハイライトグループを定義する**（`define_highlights()`、`default = true`）。`setup()` を通らずに呼ばれても色が付くようにするため、毎回呼ぶ。
 4. **行を描く**：重なっている範囲は 1 つにまとめ、範囲ごとに `end_row` 付きの extmark を 1 個置き、`line_hl_group = "ReadWithAiFocusLine"` を付ける。
 5. **単語を描く**：見つかった位置に `hl_group = "ReadWithAiFocusWord"` を付ける。
-6. **範囲の外**：`opts.mode` に応じて処理する（下の「範囲外の扱い」を参照）。範囲と範囲の間の行も「範囲の外」として扱う。
-7. **表示位置とカーソル**：最初の範囲だけを見て決める。
+6. **表示位置とカーソル**：最初の範囲だけを見て決める。
    - 最初の範囲が閉じた fold の中にあれば、`zv` でその部分だけ開く。
    - 最初の範囲が**全部**画面に見えていれば、スクロールもカーソルも動かさない。
    - 見えていなければ、カーソルを移してからスクロールする。nvim はカーソルを画面の外に置けない（`winrestview({ topline })` だけを変えても、redraw のときにカーソルが見える位置へ戻される）ため。
@@ -82,18 +81,15 @@ lua/read_with_ai/
      - スクロール：範囲が画面に収まるなら範囲の中央を画面の中央に、収まらなければ `start` が画面の上になるように `topline` を設定する。
      - `scrolloff` があると、`start` を画面の一番上にしても nvim がその分だけ上へ戻す。範囲の上に数行の文脈が見える動きとして受け入れる（ウィンドウのオプションは変えない）。
    - **高さは仮想行（解説）と折り返しも含めて計算する**。`nvim_win_text_height(win, {start_row, end_row})` を使えば、仮想行を含んだ画面上の行数が取れる。
-8. `priority`：`ReadWithAiDim` と `ReadWithAiFocusLine` は treesitter のハイライト（100）より高い 200、`ReadWithAiFocusWord` はそれより高い 210。
-9. `vim.cmd.redraw()` する。
-10. 戻り値：描いた範囲と、強調した単語の位置（`{ ranges = { { start, end, words = { { line, col, end_col } } } } }`）。`state.current` と、あとで印（#76）にするときに使う。
+7. `priority`：`ReadWithAiFocusLine` は treesitter のハイライト（100）より高い 200、`ReadWithAiFocusWord` はそれより高い 210。
+8. `vim.cmd.redraw()` する。
+9. 戻り値：描いた範囲と、強調した単語の位置（`{ ranges = { { start, end, words = { { line, col, end_col } } } } }`）。`state.current` と、あとで印（#76）にするときに使う。
 
-**同じバッファを開いている別のウィンドウ**：extmark はバッファに付くので、そちらにもハイライトと dim が出る。ウィンドウを限定する `nvim__ns_set` は実験的な API なので、いまは使わない。
+**同じバッファを開いている別のウィンドウ**：extmark はバッファに付くので、そちらにもハイライトが出る。ウィンドウを限定する `nvim__ns_set` は実験的な API なので、いまは使わない。
 
-### 範囲外の扱い：`opts.mode = "none" | "dim"`
+### 【保留】範囲の外を暗くする（dim）
 
-| モード | 実装 | 長所 | 短所 |
-|---|---|---|---|
-| `none` | 何もしない | 邪魔にならない | フォーカス範囲がやや目立ちにくい |
-| `dim`（既定） | `read_with_ai_dim` 名前空間で、範囲の外（先頭から最初の範囲の前まで、範囲と範囲の間、最後の範囲の後から末尾まで）に、隙間ごとに 1 個の extmark を置き、`hl_group = "ReadWithAiDim"`（`Comment` にリンク）と `hl_eol = true` を付ける。`priority` は treesitter より高くする | ユーザーの fold 設定に一切触らない。スクロールすれば周りも読める | 範囲外も画面を占める |
+範囲の外の構文の色を全部上書きしてしまい、範囲が複数あると画面がまだらになるため、いったん作らない。行の背景色と単語の強調だけで場所を示す。作るときの案は #79 にまとめた。
 
 ### 【保留】折りたたみ（fold）
 
@@ -169,7 +165,6 @@ view = {
 |---|---|---|
 | `ReadWithAiFocusLine` | フォーカス範囲の行の背景 | `Normal` の `bg` を少しだけ明るく（ライトテーマなら暗く）した色を計算する。`CursorLine` と同じ色にならないようにずらす。termguicolors が切れている、または `Normal` に `bg` がない（透過の端末など）ときは `CursorLine` にリンク |
 | `ReadWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字（cterm の色も付ける） |
-| `ReadWithAiDim` | 範囲外を暗くする | `Comment` にリンク |
 | `ReadWithAiAnnotation` | 解説 | 緑系のイタリック |
 | `ReadWithAiAnnotationSign` | 解説の先頭の目印 | `DiagnosticInfo` にリンク |
 
