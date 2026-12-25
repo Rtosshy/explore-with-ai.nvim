@@ -56,6 +56,9 @@ func callTool(t testing.TB, cs *mcp.ClientSession, name string, args any) (*mcp.
 	if err != nil {
 		t.Fatal(err)
 	}
+	if res.StructuredContent != nil {
+		t.Fatalf("%s returned structuredContent: %#v", name, res.StructuredContent)
+	}
 	if len(res.Content) != 1 {
 		t.Fatalf("got %d content items", len(res.Content))
 	}
@@ -77,6 +80,9 @@ func TestListTools(t *testing.T) {
 	var names []string
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
+		if tool.OutputSchema != nil {
+			t.Errorf("%s advertises an output schema", tool.Name)
+		}
 		a := tool.Annotations
 		readOnly := tool.Name == "nvim_where" || tool.Name == "nvim_read" || tool.Name == "nvim_annotation_list" ||
 			tool.Name == "nvim_references" || tool.Name == "nvim_view_rows"
@@ -162,11 +168,6 @@ func TestCallTool(t *testing.T) {
 			if !reflect.DeepEqual(f.calls, []call{{tt.method, tt.args}}) {
 				t.Errorf("calls = %#v", f.calls)
 			}
-			got, _ := json.Marshal(res.StructuredContent)
-			want, _ := json.Marshal(tt.result)
-			if string(got) != string(want) {
-				t.Errorf("structured = %s, want %s", got, want)
-			}
 		})
 	}
 }
@@ -246,7 +247,7 @@ func TestDispatchErrors(t *testing.T) {
 	} {
 		f := &fakeDispatcher{err: tt.err}
 		res, text := callTool(t, connect(t, f), "nvim_where", nil)
-		if !res.IsError || !strings.HasPrefix(text, tt.want) || res.StructuredContent != nil || len(f.calls) != 1 {
+		if !res.IsError || !strings.HasPrefix(text, tt.want) || len(f.calls) != 1 {
 			t.Errorf("error = %v, text = %q, want %q", res.IsError, text, tt.want)
 		}
 	}
@@ -280,7 +281,7 @@ func TestNavigationErrors(t *testing.T) {
 				args["symbol"] = "f"
 			}
 			res, text := callTool(t, connect(t, f), tt.tool, args)
-			if !res.IsError || !strings.HasPrefix(text, "["+tt.code+"] failed\n") || !strings.Contains(text, "\nhint: ") || res.StructuredContent != nil || len(f.calls) != 1 {
+			if !res.IsError || !strings.HasPrefix(text, "["+tt.code+"] failed\n") || !strings.Contains(text, "\nhint: ") || len(f.calls) != 1 {
 				t.Fatalf("error = %v, text = %q, calls = %v", res.IsError, text, f.calls)
 			}
 			for _, want := range tt.want {

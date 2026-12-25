@@ -72,9 +72,10 @@ func handler(d Dispatcher, t tool) mcp.ToolHandlerFor[map[string]any, any] {
 			return &mcp.CallToolResult{IsError: true, Content: text(errorText(err))}, nil, nil
 		}
 		fields, _ := result.(map[string]any)
+		// Claude Code would show structuredContent instead of the numbered lines and next-step hint.
 		return &mcp.CallToolResult{
 			Content: text(t.format(args, fields) + "\n" + format.NextHint(t.name)),
-		}, result, nil
+		}, nil, nil
 	}
 }
 
