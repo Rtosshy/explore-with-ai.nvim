@@ -43,7 +43,7 @@ func Error(code, message string) string {
 	text := "[" + code + "] " + message
 	switch code {
 	case "NOT_CONNECTED":
-		return text + "\nhint: check that Neovim is running with read-with-ai.nvim loaded"
+		return text + "\nhint: check that Neovim is running with explore-with-ai.nvim loaded"
 	case "PROTOCOL_MISMATCH":
 		return text + "\nhint: use matching versions of the plugin and MCP server"
 	case "INVALID_ARGS":

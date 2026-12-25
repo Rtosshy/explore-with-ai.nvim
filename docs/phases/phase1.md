@@ -10,7 +10,7 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 
 | モジュール | 作るもの |
 |---|---|
-| `init.lua` | `setup()`：ハイライトグループ（`ReadWithAiFocusLine` / `ReadWithAiFocusWord`）の定義、`ColorScheme` と `OptionSet background` での定義し直し、`registry` の開始 |
+| `init.lua` | `setup()`：ハイライトグループ（`ExploreWithAiFocusLine` / `ExploreWithAiFocusWord`）の定義、`ColorScheme` と `OptionSet background` での定義し直し、`registry` の開始 |
 | `rpc.lua` | `dispatch(method, params)`。戻り値を `{ ok, result }` / `{ ok = false, error = { code, message, data } }` にそろえる。`pcall` でエラーを捕まえる。`hello` メソッド（`protocol = 1`） |
 | `api.lua` | `get_location` / `read_range` / `open` / `focus` / `clear_focus` |
 | `state.lua` | `win`（AI が操作するウィンドウ）と `current`（フォーカス） |
@@ -25,7 +25,7 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 | パッケージ | 作るもの |
 |---|---|
 | `internal/registry` | `servers/*.json` の読み込み、pid の生存確認（`syscall.Kill(pid, 0)`）、cwd での絞り込み、`updated_at` の新しい順に候補を返す |
-| `internal/nvimconn` | `READ_WITH_AI_SOCKET` の優先、遅延接続、`hello` によるバージョン確認、切断時に 1 回だけ再接続して再試行、`dispatch` 全体のタイムアウト（10 秒） |
+| `internal/nvimconn` | `EXPLORE_WITH_AI_SOCKET` の優先、遅延接続、`hello` によるバージョン確認、切断時に 1 回だけ再接続して再試行、`dispatch` 全体のタイムアウト（10 秒） |
 | `internal/format` | `formatCode`（`行番号│コード`）、`formatLocation`、`formatError`（コード・メッセージ・ヒント）、`nextHint` |
 | `internal/server` | ツールの表（`TOOLS`）と `handleTool`。`instructions`（このフェーズで使えるツールの分だけ） |
 
@@ -63,11 +63,11 @@ AI クライアントから、ユーザーが開いている nvim に繋がり�
 | 複数の nvim から接続先を選ぶ UI・ツール | レジストリの自動選択と環境変数だけで足りるか、使ってから判断する | → 未定 |
 | MCP の `resources` / `prompts` | | → 未定 |
 | Windows 対応 | pid の生存確認・ソケットのパスが OS 依存のため | → 未定 |
-| ユーザーコマンド（`:ReadWithAi...`） | AI から使うことが先 | → 未定 |
+| ユーザーコマンド（`:ExploreWithAi...`） | AI から使うことが先 | → 未定 |
 
 ## 完了条件
 
-- [ ] `claude mcp add read-with-ai -- read-with-ai-mcp` で登録した Claude Code から、起動中の nvim でファイルを開き、範囲にフォーカスを当てられる
+- [ ] `claude mcp add explore-with-ai -- explore-with-ai-mcp` で登録した Claude Code から、起動中の nvim でファイルを開き、範囲にフォーカスを当てられる
 - [ ] nvim をあとから起動しても、次のツール呼び出しで繋がる。nvim を再起動しても繋ぎ直せる
 - [ ] 死んだ pid のエントリ（ソケットだけ残っているもの）を選ばない
 - [ ] Lua とプロトコルのバージョンが合わないとき、`PROTOCOL_MISMATCH` とヒントを返す

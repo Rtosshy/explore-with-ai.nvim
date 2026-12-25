@@ -18,7 +18,7 @@
 | | 位置の変換：ビューの行 → 元のファイルの位置、元のファイルの行 → ビューの行（同じ行が複数あれば、いちばん深いもの） |
 | `api.lua` | `expand` / `collapse` / `view_rows` / `close_view` |
 | `state.lua` | `view`（`origin`：戻るためのウィンドウ・バッファ・カーソル・スクロール位置・オプション） |
-| `init.lua` | `ReadWithAiExp1` 〜 `ReadWithAiExp5`（深さごとの背景色） |
+| `init.lua` | `ExploreWithAiExp1` 〜 `ExploreWithAiExp5`（深さごとの背景色） |
 
 - ビューがなければ、フォーカス範囲（なければカーソルを含む関数）を元にビューを作る。
 - `layout` は `"replace"`（B）だけ。

@@ -1,4 +1,4 @@
-// Command read-with-ai-mcp is the MCP server for read-with-ai.nvim.
+// Command explore-with-ai-mcp is the MCP server for explore-with-ai.nvim.
 //
 // It speaks MCP over stdio. stdout carries MCP messages only, so all logging
 // goes to stderr.
@@ -15,7 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/Rtosshy/read-with-ai.nvim/mcp/internal/server"
+	"github.com/Rtosshy/explore-with-ai.nvim/mcp/internal/server"
 )
 
 func main() {
@@ -46,7 +46,7 @@ func isNormalShutdown(err error) bool {
 }
 
 func logLevel() slog.Level {
-	if os.Getenv("READ_WITH_AI_DEBUG") != "" {
+	if os.Getenv("EXPLORE_WITH_AI_DEBUG") != "" {
 		return slog.LevelDebug
 	}
 	return slog.LevelInfo

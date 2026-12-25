@@ -63,7 +63,7 @@ func TestError(t *testing.T) {
 	for _, tt := range []struct {
 		code, message, hint string
 	}{
-		{"NOT_CONNECTED", "no socket", "check that Neovim is running with read-with-ai.nvim loaded"},
+		{"NOT_CONNECTED", "no socket", "check that Neovim is running with explore-with-ai.nvim loaded"},
 		{"PROTOCOL_MISMATCH", "wrong version", "use matching versions of the plugin and MCP server"},
 		{"INVALID_ARGS", "start must be positive", "correct the argument named in the message and retry"},
 		{"FILE_NOT_FOUND", "missing main.go", ""},

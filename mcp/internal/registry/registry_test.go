@@ -40,7 +40,7 @@ func TestDefaultDirUnsetXDG(t *testing.T) {
 func checkDefaultDir(t testing.TB, state string) {
 	t.Helper()
 	got, err := DefaultDir()
-	want := filepath.Join(state, "nvim", "read-with-ai", "servers")
+	want := filepath.Join(state, "nvim", "explore-with-ai", "servers")
 	if err != nil || got != want {
 		t.Fatalf("DefaultDir() = %q, %v; want %q, nil", got, err, want)
 	}
@@ -126,7 +126,7 @@ func checkCandidates(t testing.TB, dir, cwd string, want ...Entry) {
 }
 
 func TestCandidatesCurrentProcess(t *testing.T) {
-	t.Setenv("READ_WITH_AI_SOCKET", "override")
+	t.Setenv("EXPLORE_WITH_AI_SOCKET", "override")
 	dir := t.TempDir()
 	want := register(t, dir, dir, os.Getpid(), 1)
 	got, err := Candidates(dir, dir)

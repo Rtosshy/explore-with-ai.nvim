@@ -1,4 +1,4 @@
-module github.com/Rtosshy/read-with-ai.nvim/mcp
+module github.com/Rtosshy/explore-with-ai.nvim/mcp
 
 go 1.27.0
 

@@ -1,26 +1,26 @@
 --- The only entry point called from outside Neovim (the MCP server):
 ---
----   require("read_with_ai.rpc").dispatch(method, params)
+---   require("explore_with_ai.rpc").dispatch(method, params)
 ---
 --- Every call returns one of
 ---   { ok = true,  result = ... }
 ---   { ok = false, error = { code = "...", message = "...", data = ... } }
 --- and never raises, so errors never leak as raw RPC errors.
----@class read_with_ai.rpc
+---@class explore_with_ai.rpc
 ---@field protocol integer Bumped when dispatch or any method changes incompatibly.
 local M = {}
 
 M.protocol = 1
 
----@class read_with_ai.rpc.Error
+---@class explore_with_ai.rpc.Error
 ---@field code string
 ---@field message string
 ---@field data? any
 
----@class read_with_ai.rpc.Response
+---@class explore_with_ai.rpc.Response
 ---@field ok boolean
 ---@field result? any
----@field error? read_with_ai.rpc.Error
+---@field error? explore_with_ai.rpc.Error
 
 ---@type table<string, fun(params: table): any>
 local methods = {}
@@ -28,7 +28,7 @@ local methods = {}
 function methods.hello()
   return {
     protocol = M.protocol,
-    plugin_version = require("read_with_ai").version,
+    plugin_version = require("explore_with_ai").version,
     -- tostring keeps the prerelease suffix (e.g. "0.12.0-dev").
     nvim_version = tostring(vim.version()),
   }
@@ -36,7 +36,7 @@ end
 
 ---@param method string
 ---@param params? table
----@return read_with_ai.rpc.Response
+---@return explore_with_ai.rpc.Response
 function M.dispatch(method, params)
   local fn = methods[method]
   if fn == nil then

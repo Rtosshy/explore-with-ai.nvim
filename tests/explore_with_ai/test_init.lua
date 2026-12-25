@@ -1,4 +1,4 @@
--- Tests for lua/read_with_ai/init.lua. Each case runs in a fresh child
+-- Tests for lua/explore_with_ai/init.lua. Each case runs in a fresh child
 -- Neovim, so no state leaks between cases.
 
 local child = MiniTest.new_child_neovim()
@@ -8,7 +8,7 @@ local T = MiniTest.new_set({
   hooks = {
     pre_case = function()
       child.restart({ "-u", "tests/minimal_init.lua" })
-      child.lua([[M = require("read_with_ai")]])
+      child.lua([[M = require("explore_with_ai")]])
     end,
     post_once = child.stop,
   },
@@ -34,16 +34,19 @@ T["setup()"]["starts the registry"] = function()
   -- The child has no UI, and the registry skips Neovims without one.
   child.lua("vim.api.nvim_list_uis = function() return { { width = 80 } } end")
   child.lua("M.setup()")
-  eq(child.lua_get([[vim.uv.fs_stat(require("read_with_ai.core.registry").path()) ~= nil]]), true)
+  eq(
+    child.lua_get([[vim.uv.fs_stat(require("explore_with_ai.core.registry").path()) ~= nil]]),
+    true
+  )
 end
 
 T["setup()"]["defines the highlight groups"] = function()
   child.lua("M.setup()")
-  eq(child.fn.hlexists("ReadWithAiFocusLine"), 1)
-  eq(child.fn.hlexists("ReadWithAiFocusWord"), 1)
+  eq(child.fn.hlexists("ExploreWithAiFocusLine"), 1)
+  eq(child.fn.hlexists("ExploreWithAiFocusWord"), 1)
 end
 
-local line_bg = [[vim.api.nvim_get_hl(0, { name = "ReadWithAiFocusLine", link = false }).bg]]
+local line_bg = [[vim.api.nvim_get_hl(0, { name = "ExploreWithAiFocusLine", link = false }).bg]]
 
 T["setup()"]["updates the line colour on a background change without a colorscheme"] = function()
   child.lua([[
@@ -64,14 +67,14 @@ T["setup()"]["keeps the user's line colour on a background change"] = function()
     vim.g.colors_name = nil
     vim.o.background = "dark"
     M.setup()
-    vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", { bg = "#112233" })
+    vim.api.nvim_set_hl(0, "ExploreWithAiFocusLine", { bg = "#112233" })
   ]])
   child.o.background = "light"
   eq(child.lua_get(line_bg), 0x112233)
 end
 
 T["setup()"]["recomputes the highlight groups after :colorscheme"] = function()
-  local word_bg = [[vim.api.nvim_get_hl(0, { name = "ReadWithAiFocusWord" }).bg]]
+  local word_bg = [[vim.api.nvim_get_hl(0, { name = "ExploreWithAiFocusWord" }).bg]]
   child.lua("M.setup()")
   local line_before, word_before = child.lua_get(line_bg), child.lua_get(word_bg)
   child.cmd("colorscheme morning")

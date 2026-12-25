@@ -1,5 +1,5 @@
 ---@diagnostic disable: invisible
--- Tests for lua/read_with_ai/core/focus.lua.
+-- Tests for lua/explore_with_ai/core/focus.lua.
 --
 -- Each internal step (focus._*) has its own unit tests, so a failure points at
 -- one small function. apply() / clear() tests check only what they add on top
@@ -12,7 +12,7 @@ local T = MiniTest.new_set({
   hooks = {
     pre_case = function()
       child.restart({ "-u", "tests/minimal_init.lua" })
-      child.lua([[focus = require("read_with_ai.core.focus")]])
+      child.lua([[focus = require("explore_with_ai.core.focus")]])
     end,
     post_once = child.stop,
   },
@@ -187,8 +187,8 @@ T["_draw_lines()"]["puts one extmark with the line highlight on each range"] = f
   fill_buffer(30)
   child.lua([[focus._draw_lines(0, { { 5, 5 }, { 10, 20 } })]])
   eq(focus_marks(), {
-    { 4, 0, 5, 0, "ReadWithAiFocusLine", true, 200 },
-    { 9, 0, 20, 0, "ReadWithAiFocusLine", true, 200 },
+    { 4, 0, 5, 0, "ExploreWithAiFocusLine", true, 200 },
+    { 9, 0, 20, 0, "ExploreWithAiFocusLine", true, 200 },
   })
 end
 
@@ -196,7 +196,7 @@ T["_draw_lines()"]["colours every line of a range on screen"] = function()
   -- One extmark with end_row must reach every line, not only the first.
   fill_buffer(10)
   child.lua([[
-    vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", { bg = "#334455" })
+    vim.api.nvim_set_hl(0, "ExploreWithAiFocusLine", { bg = "#334455" })
     focus._draw_lines(0, { { 2, 4 } })
   ]])
   -- The attribute of the first cell of screen rows 1-5 (buffer lines 1-5).
@@ -214,7 +214,7 @@ T["_draw_lines()"]["colours a range that ends on the last line"] = function()
   -- the buffer does not have.
   fill_buffer(3)
   child.lua([[
-    vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", { bg = "#334455" })
+    vim.api.nvim_set_hl(0, "ExploreWithAiFocusLine", { bg = "#334455" })
     focus._draw_lines(0, { { 2, 3 } })
   ]])
   local attr = child.get_screenshot().attr
@@ -226,7 +226,7 @@ end
 T["_draw_lines()"]["colours an empty line inside a range"] = function()
   child.lua([[
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { "a", "", "c", "d" })
-    vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", { bg = "#334455" })
+    vim.api.nvim_set_hl(0, "ExploreWithAiFocusLine", { bg = "#334455" })
     focus._draw_lines(0, { { 1, 3 } })
   ]])
   local attr = child.get_screenshot().attr
@@ -242,16 +242,16 @@ T["_draw_words()"]["puts the symbol highlight on each match"] = function()
     focus._draw_words(0, { { 1, 0, 3 }, { 2, 3, 6 } })
   ]])
   eq(focus_marks(), {
-    { 0, 0, 0, 3, "ReadWithAiFocusWord", false, 210 },
-    { 1, 3, 1, 6, "ReadWithAiFocusWord", false, 210 },
+    { 0, 0, 0, 3, "ExploreWithAiFocusWord", false, 210 },
+    { 1, 3, 1, 6, "ExploreWithAiFocusWord", false, 210 },
   })
 end
 
 T["_draw_words()"]["shows the symbol above the line background on screen"] = function()
   child.lua([[
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { "if err != nil {" })
-    vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", { bg = "#334455" })
-    vim.api.nvim_set_hl(0, "ReadWithAiFocusWord", { bg = "#ff8800" })
+    vim.api.nvim_set_hl(0, "ExploreWithAiFocusLine", { bg = "#334455" })
+    vim.api.nvim_set_hl(0, "ExploreWithAiFocusWord", { bg = "#ff8800" })
     focus._draw_lines(0, { { 1, 1 } })
     focus._draw_words(0, { { 1, 3, 6 } })
   ]])
@@ -294,7 +294,7 @@ T["define_highlights()"]["computes the line background and copies CursorLine's c
     vim.api.nvim_set_hl(0, "CursorLine", { bg = "#1a1a1a", ctermbg = 236 })
     focus.define_highlights()
   ]])
-  local hl = get_hl("ReadWithAiFocusLine", false)
+  local hl = get_hl("ExploreWithAiFocusLine", false)
   eq({ hl.bg, hl.ctermbg }, { 0x2e2e2e, 236 })
 end
 
@@ -304,22 +304,22 @@ T["define_highlights()"]["links to CursorLine when Normal has no background"] = 
     focus.define_highlights()
     vim.api.nvim_set_hl(0, "CursorLine", { bg = "#445566" })
   ]])
-  eq(get_hl("ReadWithAiFocusLine", false), get_hl("CursorLine", false))
+  eq(get_hl("ExploreWithAiFocusLine", false), get_hl("CursorLine", false))
 end
 
 T["define_highlights()"]["switches back to CursorLine when Normal loses its background"] = function()
   child.api.nvim_set_hl(0, "CursorLine", { bg = "#445566" })
   child.api.nvim_set_hl(0, "Normal", { fg = "#ffffff" })
   child.lua("focus.define_highlights()")
-  eq(get_hl("ReadWithAiFocusLineAuto", true).link, "CursorLine")
+  eq(get_hl("ExploreWithAiFocusLineAuto", true).link, "CursorLine")
 
   child.api.nvim_set_hl(0, "Normal", { bg = "#000000" })
   child.lua("focus.define_highlights()")
-  eq(get_hl("ReadWithAiFocusLine", false).bg, 0x1a1a1a)
+  eq(get_hl("ExploreWithAiFocusLine", false).bg, 0x1a1a1a)
 
   child.api.nvim_set_hl(0, "Normal", { fg = "#ffffff" })
   child.lua("focus.define_highlights()")
-  eq(get_hl("ReadWithAiFocusLineAuto", true).link, "CursorLine")
+  eq(get_hl("ExploreWithAiFocusLineAuto", true).link, "CursorLine")
 end
 
 T["define_highlights()"]["recomputes the line colour when Normal changes"] = function()
@@ -330,34 +330,34 @@ T["define_highlights()"]["recomputes the line colour when Normal changes"] = fun
     vim.api.nvim_set_hl(0, "CursorLine", { bg = "#333333" })
     focus.define_highlights()
   ]])
-  eq(get_hl("ReadWithAiFocusLine", false).bg, 0x1a1a1a)
+  eq(get_hl("ExploreWithAiFocusLine", false).bg, 0x1a1a1a)
 end
 
 T["define_highlights()"]["keeps a user override when Normal changes"] = function()
   child.lua([[
     focus.define_highlights()
-    vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", { bg = "#112233" })
+    vim.api.nvim_set_hl(0, "ExploreWithAiFocusLine", { bg = "#112233" })
     vim.api.nvim_set_hl(0, "Normal", { bg = "#000000" })
     focus.define_highlights()
   ]])
-  eq(get_hl("ReadWithAiFocusLine", false).bg, 0x112233)
+  eq(get_hl("ExploreWithAiFocusLine", false).bg, 0x112233)
 end
 
 T["define_highlights()"]["gives the symbol GUI and cterm colours"] = function()
   child.lua("focus.define_highlights()")
-  local hl = get_hl("ReadWithAiFocusWord")
+  local hl = get_hl("ExploreWithAiFocusWord")
   eq({ hl.fg, hl.bg, hl.bold }, { 0x000000, 0xff9e3b, true })
   eq({ hl.ctermfg, hl.ctermbg, hl.cterm }, { 16, 215, { bold = true } })
 end
 
 T["define_highlights()"]["keeps the user's own colours"] = function()
   child.lua([[
-    vim.api.nvim_set_hl(0, "ReadWithAiFocusLine", { bg = "#112233" })
-    vim.api.nvim_set_hl(0, "ReadWithAiFocusWord", { link = "Search" })
+    vim.api.nvim_set_hl(0, "ExploreWithAiFocusLine", { bg = "#112233" })
+    vim.api.nvim_set_hl(0, "ExploreWithAiFocusWord", { link = "Search" })
     focus.define_highlights()
   ]])
-  eq(get_hl("ReadWithAiFocusLine", false).bg, 0x112233)
-  eq(get_hl("ReadWithAiFocusWord").link, "Search")
+  eq(get_hl("ExploreWithAiFocusLine", false).bg, 0x112233)
+  eq(get_hl("ExploreWithAiFocusWord").link, "Search")
 end
 
 T["clear()"] = MiniTest.new_set()
@@ -878,10 +878,10 @@ T["apply()"]["merges overlapping line highlights and draws each range's words"] 
     })
   ]])
   eq(focus_marks(), {
-    { 1, 0, 5, 0, "ReadWithAiFocusLine", true, 200 },
-    { 2, 5, 2, 6, "ReadWithAiFocusWord", false, 210 },
-    { 4, 5, 4, 6, "ReadWithAiFocusWord", false, 210 },
-    { 7, 0, 8, 0, "ReadWithAiFocusLine", true, 200 },
+    { 1, 0, 5, 0, "ExploreWithAiFocusLine", true, 200 },
+    { 2, 5, 2, 6, "ExploreWithAiFocusWord", false, 210 },
+    { 4, 5, 4, 6, "ExploreWithAiFocusWord", false, 210 },
+    { 7, 0, 8, 0, "ExploreWithAiFocusLine", true, 200 },
   })
 end
 
@@ -917,7 +917,7 @@ T["apply()"]["replaces the previous highlights"] = function()
     focus.apply(0, { { start = 2, symbol = "2" } })
     focus.apply(0, { { start = 4 } })
   ]])
-  eq(focus_marks(), { { 3, 0, 4, 0, "ReadWithAiFocusLine", true, 200 } })
+  eq(focus_marks(), { { 3, 0, 4, 0, "ExploreWithAiFocusLine", true, 200 } })
 end
 
 T["apply()"]["removes the previous highlights in another buffer"] = function()
@@ -994,8 +994,8 @@ end
 
 T["apply()"]["defines both highlight groups without setup()"] = function()
   child.lua("focus.apply(0, { { start = 1 } })")
-  eq(next(get_hl("ReadWithAiFocusLine", false)) ~= nil, true)
-  eq(next(get_hl("ReadWithAiFocusWord")) ~= nil, true)
+  eq(next(get_hl("ExploreWithAiFocusLine", false)) ~= nil, true)
+  eq(next(get_hl("ExploreWithAiFocusWord")) ~= nil, true)
 end
 
 T["apply()"]["leaves the buffer unmodified and the undo history intact"] = function()

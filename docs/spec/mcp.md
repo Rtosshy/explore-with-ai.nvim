@@ -9,7 +9,7 @@ MCP サーバーは **薄い翻訳層** にする。AI からのツール呼び�
 | 項目 | 値 |
 |---|---|
 | トランスポート | stdio（AI クライアントが子プロセスとして起動する） |
-| サーバー名 | `read-with-ai` |
+| サーバー名 | `explore-with-ai` |
 | capabilities | `tools`（必須）。`resources` / `prompts` は後回し |
 | nvim との接続 | msgpack-RPC（Unix ドメインソケット）。接続先はレジストリで選ぶ |
 | 実装言語 | Go（「使用技術」を参照） |
@@ -17,9 +17,9 @@ MCP サーバーは **薄い翻訳層** にする。AI からのツール呼び�
 ### 登録例（Claude Code）
 
 ```sh
-claude mcp add read-with-ai -- read-with-ai-mcp
+claude mcp add explore-with-ai -- explore-with-ai-mcp
 # 接続先を固定したい場合
-claude mcp add read-with-ai -e READ_WITH_AI_SOCKET=/path/to/nvim.sock -- read-with-ai-mcp
+claude mcp add explore-with-ai -e EXPLORE_WITH_AI_SOCKET=/path/to/nvim.sock -- explore-with-ai-mcp
 ```
 
 ## 使用技術
@@ -42,8 +42,8 @@ claude mcp add read-with-ai -e READ_WITH_AI_SOCKET=/path/to/nvim.sock -- read-wi
 
 ```
 mcp/
-├── go.mod                 # module github.com/Rtosshy/read-with-ai.nvim/mcp
-├── cmd/read-with-ai-mcp/
+├── go.mod                 # module github.com/Rtosshy/explore-with-ai.nvim/mcp
+├── cmd/explore-with-ai-mcp/
 │   └── main.go            # stdio サーバーの起動、slog の設定
 └── internal/
     ├── server/            # ツールの登録（TOOLS の表）、handleTool
@@ -53,7 +53,7 @@ mcp/
 ```
 
 - Lua のプラグインと同じリポジトリに置くが、`go.mod` は `mcp/` の下に分ける（プラグインを使うだけの人が Go のモジュールを意識しなくて済むように）。
-- インストール：`go install github.com/Rtosshy/read-with-ai.nvim/mcp/cmd/read-with-ai-mcp@latest`
+- インストール：`go install github.com/Rtosshy/explore-with-ai.nvim/mcp/cmd/explore-with-ai-mcp@latest`
 - pid の生存確認は `syscall.Kill(pid, 0)` を使う（macOS / Linux）。Windows は当面対象外。
 
 ## ライフサイクル
@@ -203,8 +203,8 @@ AI がツールの使い方を判断する材料になる。次のことを伝�
 ```
 // --- 接続 ---
 resolveSockets() -> [socketPath]          // 良い順の候補
-    1. 環境変数 READ_WITH_AI_SOCKET があれば、それだけを返す
-    2. stdpath("state")/read-with-ai/servers/*.json をすべて読む（nvim ごとに 1 ファイル）
+    1. 環境変数 EXPLORE_WITH_AI_SOCKET があれば、それだけを返す
+    2. stdpath("state")/explore-with-ai/servers/*.json をすべて読む（nvim ごとに 1 ファイル）
        （MCP は nvim の stdpath を知らないので、OS ごとの既定パスを計算する。
         例：macOS / Linux は $XDG_STATE_HOME/nvim か ~/.local/state/nvim）
        読めない・形のおかしいファイルは、そのファイルだけを無視する
@@ -223,7 +223,7 @@ dispatch(method, params) -> result | ToolError
     client = this.client ?? connect()
     try:
         res = client.call("nvim_exec_lua",
-              ["return require('read_with_ai.rpc').dispatch(...)", [method, params]])
+              ["return require('explore_with_ai.rpc').dispatch(...)", [method, params]])
     catch ConnectionError:
         this.client = connect()          // 1 回だけ再接続して再試行
         res = ...（同じ呼び出し）

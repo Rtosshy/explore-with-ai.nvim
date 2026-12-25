@@ -1,4 +1,4 @@
-# read-with-ai.nvim 仕様（ドラフト）
+# explore-with-ai.nvim 仕様（ドラフト）
 
 | ファイル | 内容 |
 |---|---|
@@ -35,7 +35,7 @@ AI が起動中の Neovim を操作しながら、コードリーディングを
 ├──────────────────────────────────────────────┤
 │ L3  RPC 境界            rpc.dispatch()       │  唯一の入口。プロトコルのバージョン・エラーの形
 ╞═══════════════ msgpack-RPC ══════════════════╡  ← ここより下は nvim プロセスの中
-│ L2  公開 API            read_with_ai.api     │  引数の検証・機能の組み立て・state の更新
+│ L2  公開 API            explore_with_ai.api  │  引数の検証・機能の組み立て・state の更新
 ├──────────────────────────────────────────────┤
 │ L1  コア                nav / focus / annot  │  1 つの関心事だけを持つ部品
 │                         layout / registry    │
@@ -76,10 +76,10 @@ AI が起動中の Neovim を操作しながら、コードリーディングを
 
 **MCP がやらないこと**：状態を持つ、nvim API を直接呼ぶ、パスを解決する、ハイライトや折り返しを計算する。
 
-#### L3 RPC 境界（`lua/read_with_ai/rpc.lua`）
+#### L3 RPC 境界（`lua/explore_with_ai/rpc.lua`）
 
-- MCP から呼ばれる **唯一の関数**：`require("read_with_ai.rpc").dispatch(method, params)`
-  - MCP 側は `nvim_exec_lua("return require('read_with_ai.rpc').dispatch(...)", {method, params})` だけを使う。
+- MCP から呼ばれる **唯一の関数**：`require("explore_with_ai.rpc").dispatch(method, params)`
+  - MCP 側は `nvim_exec_lua("return require('explore_with_ai.rpc').dispatch(...)", {method, params})` だけを使う。
 - 戻り値は必ずこの形にそろえる。
   ```lua
   { ok = true,  result = {...} }
@@ -88,7 +88,7 @@ AI が起動中の Neovim を操作しながら、コードリーディングを
 - 公開 API の `error()` は `pcall` で捕まえて、上の形に変換する。nvim の RPC エラーとしてそのまま漏らさない。
 - `hello` メソッド：`{ protocol = 1, plugin_version = "...", nvim_version = "..." }` を返す。
 
-#### L2 公開 API（`lua/read_with_ai/api.lua`）
+#### L2 公開 API（`lua/explore_with_ai/api.lua`）
 
 - MCP のツールと 1 対 1 で対応する関数群：`open` / `step_in` / `step_out` / `references` / `get_location` / `read_range` / `focus` / `clear_focus` / `annotate` / `update_annotation` / `remove_annotation` / `clear_annotations` / `list_annotations` / `start_session` / `end_session`
 - 担当すること
@@ -98,7 +98,7 @@ AI が起動中の Neovim を操作しながら、コードリーディングを
   - `state` の更新と、最後の `redraw` を 1 回だけ実行する
 - ユーザー向けのコマンドやキーマップも、この API を呼ぶだけにする。
 
-#### L1 コア（`lua/read_with_ai/core/`）
+#### L1 コア（`lua/explore_with_ai/core/`）
 
 | モジュール | 責務 | 依存してよいもの |
 |---|---|---|
@@ -117,7 +117,7 @@ AI が起動中の Neovim を操作しながら、コードリーディングを
 
 接続先の nvim を見つけるための仕組み。Lua が書き、MCP が読む。
 
-- Lua（`registry`）：nvim ごとに 1 ファイル、`stdpath("state")/read-with-ai/servers/<pid>.json` を書く。`VimEnter` / `UIEnter` / `FocusGained` / `DirChanged`（`:cd` と `'autochdir'` のときだけ）のたびに書き直し、`VimLeavePre` で消す。
+- Lua（`registry`）：nvim ごとに 1 ファイル、`stdpath("state")/explore-with-ai/servers/<pid>.json` を書く。`VimEnter` / `UIEnter` / `FocusGained` / `DirChanged`（`:cd` と `'autochdir'` のときだけ）のたびに書き直し、`VimLeavePre` で消す。
   ```json
   { "socket": "...", "pid": 97394, "cwd": "/path/to/project", "updated_at": 1766150000 }
   ```
@@ -129,14 +129,14 @@ AI が起動中の Neovim を操作しながら、コードリーディングを
   - `cwd`：nvim 全体の cwd（`getcwd(-1, -1)`）。`:lcd` / `:tcd` では変わらない。
   - `updated_at`：そのファイルを**最後に書いた時刻**（Unix 時刻・秒）。フォーカスを得たときだけでなく、起動時と cwd の変更時にも更新される。「最近使われた nvim」の目安として使う。
 - MCP：
-  1. 環境変数 `READ_WITH_AI_SOCKET` があればそれを使う。
+  1. 環境変数 `EXPLORE_WITH_AI_SOCKET` があればそれを使う。
   2. なければ、`servers/` の `*.json` をすべて読む。読めないファイル・形のおかしいファイルは、そのファイルだけを無視する。通常のファイルでないものと、`cwd` が絶対パスでないものも無視する。
   3. pid が生きていないものは無視する。今回見つかった `nvim.70312.0` のように、プロセスが消えてもソケットだけ残ることがあるため。
   4. 自分の cwd と一致する（または cwd がその下にある）ものを、`updated_at` の新しい順に並べ、先頭から使う。接続に失敗したら（pid の使い回しなど）次の候補を試す。
      - `updated_at` は秒単位なので同じ値が並ぶことがある。そのときは pid の大きいほうを先にする。
      - cwd は、両方のシンボリックリンクを解決してから比べる（macOS では `/tmp` が `/private/tmp` の別名で、nvim とシェルで違う値になることがある）。文字列ではなくディレクトリの実体で比べる（大文字と小文字を区別しないボリュームでは、同じディレクトリが違う綴りで来ることがある）。
   - `socket` は Unix ソケットのパスとは限らない（`127.0.0.1:61984` のような TCP アドレスになることがある）ので、形では弾かない。
-  - 注意：`NVIM_APPNAME` を使っている nvim や、`XDG_STATE_HOME` が nvim と違う環境で起動された MCP（GUI から起動したときなど）では、`servers/` の場所がずれて見つからない。`READ_WITH_AI_SOCKET` で接続先を指定する。
+  - 注意：`NVIM_APPNAME` を使っている nvim や、`XDG_STATE_HOME` が nvim と違う環境で起動された MCP（GUI から起動したときなど）では、`servers/` の場所がずれて見つからない。`EXPLORE_WITH_AI_SOCKET` で接続先を指定する。
   - 注意：`FocusGained` は、端末がフォーカスの通知を送るときしか来ない（tmux の `focus-events off` など）。その環境では、`updated_at` は「起動か cd した時刻」になる。
 
 ### プロセスの関係と、複数のエージェントから使う場合
@@ -225,12 +225,12 @@ AI が「いま説明している場所」をハイライトする。目立た�
 | `clear_focus()` | フォーカスのハイライトを消す |
 
 - `ranges` は `{ start, end?, symbol?, occurrence? }` のリスト。最初の範囲を「主役」として、スクロールとカーソルの基準にする。
-- extmark（名前空間 `read_with_ai_focus`）で描画するので、バッファは変更しない。範囲の外を暗くする（dim）のは保留（#79）。
+- extmark（名前空間 `explore_with_ai_focus`）で描画するので、バッファは変更しない。範囲の外を暗くする（dim）のは保留（#79）。
 - **寿命**：`focus` を呼ぶたびに、前のハイライトは全部消えて置き換わる。足していく使い方はしない（あとまで残したいものは、解説や印 #76 に任せる）。
 - **スクロール**：最初の範囲が全部見えていれば動かさない。見えていなければ、最初の範囲を画面の中央に、収まらなければ範囲の先頭を画面の上にする。
 - **カーソル**：スクロールするときだけ動かす（nvim はカーソルを画面の外に置けないため）。スクロールしないときは、ユーザーのカーソルに触れない。
 - `step_in` / `open` のあとは、自動的にジャンプ先へ `focus` する。
-- ハイライトグループ `ReadWithAiFocusLine` / `ReadWithAiFocusWord` はユーザーが上書きできる。
+- ハイライトグループ `ExploreWithAiFocusLine` / `ExploreWithAiFocusWord` はユーザーが上書きできる。
 - ターミナルにフォーカスがないとカーソルが見えないため、カーソルではなくハイライトで場所を示すことを前提にする。
 
 ### 3. 解説の差し込み（仮想行）
@@ -250,7 +250,7 @@ AI が「いま説明している場所」をハイライトする。目立た�
 - `text` は複数行に対応する。長い行はウィンドウ幅で折り返す（`virt_lines` は自動で折り返されないため、Lua 側で分割する）。
 - インデントは対象行に揃える。
 - extmark はテキストを編集しても行に追従する。ただしファイルを閉じると消える（永続化は将来の課題）。
-- ハイライトグループ `ReadWithAiAnnotation`。先頭に目印（例：`🤖` や `▍`）を付けて、コードと見分けられるようにする。
+- ハイライトグループ `ExploreWithAiAnnotation`。先頭に目印（例：`🤖` や `▍`）を付けて、コードと見分けられるようにする。
 
 ### 4. セッション
 
