@@ -21,13 +21,13 @@ const Name = "explore-with-ai"
 // -ldflags "-X github.com/Rtosshy/explore-with-ai.nvim/mcp/internal/server.Version=...".
 var Version = "0.0.0-dev"
 
-const instructions = `Read code together with the user in the Neovim they are looking at right now.
+const instructions = `Read code together with the user in their running Neovim.
 
-- These tools move the user's screen. They never edit files. Do not write explanations into the code as comments; explain in the chat.
-- Usual flow: nvim_where to see where the user is, nvim_read to study code without changing the screen, then nvim_open or nvim_focus to show the place you are about to explain.
+- These tools control one window, the reading window. It is the user's window at the first call and stays the same until it is closed. They never edit files. Do not write explanations into the code as comments; explain in the chat.
+- Usual flow: nvim_where to see what the reading window shows, nvim_read to study code without changing the screen, then nvim_open or nvim_focus to show the place you are about to explain.
 - Show the place first, then explain it. Move on in small steps.
-- nvim_focus works on the file on screen. Use nvim_open to switch files.
-- The user also moves the cursor and switches files. When unsure, check with nvim_where.
+- nvim_focus works on the file in the reading window. Use nvim_open to switch files.
+- The user also moves the cursor and switches files there. When unsure, check with nvim_where. If the user asks about code it does not show, they may be in another window: ask which file they mean.
 - Line numbers are 1-based.`
 
 // Dispatcher calls a method of the plugin inside Neovim.

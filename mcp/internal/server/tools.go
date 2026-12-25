@@ -21,9 +21,9 @@ type tool struct {
 var tools = []tool{
 	{
 		name:  "nvim_where",
-		title: "Where the user is looking",
-		description: "Report the file, line and function shown in the user's Neovim, " +
-			"the word under the cursor, and which lines are highlighted now.",
+		title: "Current place in the reading window",
+		description: "Report the file, line, function and word at the cursor of the reading window, and which lines are highlighted. " +
+			"The reading window is the one these tools control: chosen on the first call, and kept until it is closed.",
 		method:   "get_location",
 		readOnly: true,
 		schema:   json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
@@ -39,7 +39,7 @@ var tools = []tool{
 		schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"file": {"type": "string", "minLength": 1, "description": "Absolute, or relative to Neovim's working directory. Defaults to the file on screen."},
+				"file": {"type": "string", "minLength": 1, "description": "Absolute, or relative to Neovim's working directory. Defaults to the file in the reading window."},
 				"start": {"type": "integer", "minimum": 1, "description": "First line, 1-based."},
 				"end": {"type": "integer", "minimum": 1, "description": "Last line, inclusive. May be past the end of the file."}
 			},
@@ -51,8 +51,8 @@ var tools = []tool{
 	{
 		name:  "nvim_open",
 		title: "Open a file",
-		description: "Show a file in the user's Neovim. With a line, move the cursor there and highlight it. " +
-			"Replaces the previous highlight.",
+		description: "Show a file in the reading window. With a line, move the cursor there and highlight it instead of the previous highlight. " +
+			"Without a line, the previous highlight is removed.",
 		method: "open",
 		schema: json.RawMessage(`{
 			"type": "object",
@@ -68,7 +68,7 @@ var tools = []tool{
 	{
 		name:  "nvim_focus",
 		title: "Highlight lines",
-		description: "Highlight one or more line ranges of the file on screen, and scroll to the first one if it is not visible. " +
+		description: "Highlight one or more line ranges of the file in the reading window, and scroll to the first one if it is not visible. " +
 			"Replaces the previous highlight.",
 		method: "focus",
 		schema: json.RawMessage(`{
