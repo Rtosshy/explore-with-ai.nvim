@@ -160,7 +160,7 @@ var tools = []tool{
 	{
 		name:        "nvim_expand",
 		title:       "Expand a call in place",
-		description: "Show the callee's body below the call, opening a view of the current function if needed. Set recursive to also expand nested calls. Returns up to 500 lines.",
+		description: "Show the callee's body below the call, opening a view of the current function if needed. Set recursive to also expand nested calls. Set lines to expand only part of a long body. Returns up to 500 lines.",
 		method:      "expand",
 		schema: json.RawMessage(`{
 			"type": "object",
@@ -172,7 +172,14 @@ var tools = []tool{
 				"layout": {"type": "string", "enum": ["replace", "split"], "description": "How to display the view: replace the window (default) or open a vertical split."},
 				"recursive": {"type": "boolean", "description": "Also expand calls inside the expanded body. Defaults to false."},
 				"scope": {"type": "string", "enum": ["project", "all"], "description": "Which nested calls recursive expansion follows: project files only, or all definitions. Defaults to project."},
-				"max_depth": {"type": "integer", "minimum": 1, "description": "Maximum depth for recursive expansion. Defaults to 3."}
+				"max_depth": {"type": "integer", "minimum": 1, "description": "Maximum depth for recursive expansion. Defaults to 3."},
+				"lines": {
+					"type": "object",
+					"description": "Expand only these lines of the callee's file, 1-based and inclusive. Omit to expand the whole body; bodies over 30 lines then show the first 30 and fold the rest.",
+					"properties": {"start": {"type": "integer", "minimum": 1}, "end": {"type": "integer", "minimum": 1}},
+					"required": ["start", "end"],
+					"additionalProperties": false
+				}
 			},
 			"required": ["symbol"],
 			"additionalProperties": false

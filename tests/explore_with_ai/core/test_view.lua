@@ -109,4 +109,92 @@ T["a missing parser has no body"] = function()
   eq(child.lua_get([[body({"foo"},"unknown",1,0)]]), {})
 end
 
+-- Folding long bodies.
+
+local function fold(n)
+  child.lua(([[
+    exp={buf=2,file="f.lua",symbol="f",line=9,start=10,count=3}
+    v,first=view.insert(v,1,0,exp,{"a()","b()","c()"},2,%s)
+  ]]):format(n))
+end
+
+local function texts()
+  return child.lua_get("vim.tbl_map(function(row) return row.text end,v.rows)")
+end
+
+T["a body longer than fold_lines keeps its head and one folded row"] = function()
+  fold(1)
+  eq(texts(), { "f(f())", "a()", "… 2 lines", "g()" })
+  eq(
+    child.lua_get("v.rows[3].folded"),
+    { buf = 2, start = 11, ["end"] = 12, lines = { "b()", "c()" } }
+  )
+  eq(child.lua_get("{v.rows[3].lnum,v.rows[3].path,v.rows[3].pad}"), { 11, { 1 }, 2 })
+end
+
+for name, n in pairs({
+  ["a body of exactly fold_lines is not folded"] = "3",
+  ["fold_lines 0 disables folding"] = "0",
+  ["no fold_lines disables folding"] = "nil",
+}) do
+  T[name] = function()
+    fold(n)
+    eq(texts(), { "f(f())", "a()", "b()", "c()", "g()" })
+  end
+end
+
+T["unfold replaces the folded row with the hidden lines"] = function()
+  fold(1)
+  child.lua("v,count=view.unfold(v,3)")
+  eq(texts(), { "f(f())", "a()", "b()", "c()", "g()" })
+  eq(
+    child.lua_get("{count,v.rows[4].lnum,v.rows[4].path,v.rows[4].pad,v.rows[4].folded==nil}"),
+    { 2, 12, { 1 }, 2, true }
+  )
+end
+
+T["unfold ignores a row that is not folded"] = function()
+  fold(1)
+  child.lua("v,count=view.unfold(v,2)")
+  eq(child.lua_get("count"), 0)
+  eq(texts(), { "f(f())", "a()", "… 2 lines", "g()" })
+end
+
+T["folded rows are not searched"] = function()
+  fold(1)
+  eq(child.lua_get("select(3,view.find(v.rows,'lines',1))"), 0)
+  eq(child.lua_get("view.row_index(v,1,11)"), vim.NIL)
+end
+
+T["a result lists only the shown lines and points next at the fold"] = function()
+  fold(1)
+  eq(child.lua_get("view.result(v,exp)"), {
+    id = 1,
+    depth = 1,
+    symbol = "f",
+    file = "f.lua",
+    line = 9,
+    start = 10,
+    ["end"] = 10,
+    lines = { "a()" },
+    next = 11,
+  })
+end
+
+T["collapse removes the folded row"] = function()
+  fold(1)
+  child.lua("v=view.collapse(v,1)")
+  eq(texts(), { "f(f())", "g()" })
+end
+
+T["the folded row is drawn as a comment"] = function()
+  fold(1)
+  child.lua([[
+    v.buf=vim.api.nvim_create_buf(false,true)
+    view.draw(v)
+    marks=vim.api.nvim_buf_get_extmarks(v.buf,-1,{2,0},{2,0},{details=true})
+  ]])
+  eq(child.lua_get("marks[1][4].hl_group"), "Comment")
+end
+
 return T

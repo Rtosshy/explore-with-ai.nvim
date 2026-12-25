@@ -25,7 +25,7 @@ T["setup()"]["works without options"] = function()
   eq(child.lua_get("M.config"), {
     lsp_timeout_ms = 5000,
     keymaps = { toggle_annotations = "<leader>ah", clear = "<leader>ac" },
-    view = { exclude_dirs = { "vendor", "node_modules", ".git" } },
+    view = { exclude_dirs = { "vendor", "node_modules", ".git" }, fold_lines = 30 },
   })
 end
 

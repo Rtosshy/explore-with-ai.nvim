@@ -287,6 +287,7 @@ T["view rows and body results paginate independently"] = function()
     for i=1,501 do table.insert(lines,"  foo()") end
     table.insert(lines,"end")
     vim.fn.writefile(lines,"target.lua")
+    require("explore_with_ai").config.view.fold_lines=0
     result=expand()
     page=api.view_rows({})
   ]])
@@ -822,6 +823,116 @@ T["invalid layout raises INVALID_ARGS with data.arg layout"] = function()
     }]]),
     { "INVALID_ARGS", "layout", "INVALID_ARGS", "layout", true, { false, 0 } }
   )
+end
+
+-- Folding long bodies and partial expansion.
+
+local function fold_lines(n)
+  child.lua(([[require("explore_with_ai").config.view.fold_lines=%d]]):format(n))
+end
+
+local function view_texts()
+  return child.lua_get("vim.tbl_map(function(row) return row.text end,state.view.rows)")
+end
+
+T["the default config folds after 30 lines"] = function()
+  eq(child.lua_get([[require("explore_with_ai").config.view.fold_lines]]), 30)
+end
+
+T["setup changes fold_lines"] = function()
+  child.lua([[require("explore_with_ai").setup({view={fold_lines=5}})]])
+  eq(child.lua_get([[require("explore_with_ai").config.view]]), {
+    exclude_dirs = { "vendor", "node_modules", ".git" },
+    fold_lines = 5,
+  })
+end
+
+T["a long body shows its head and a folded row"] = function()
+  fold_lines(1)
+  local result = child.lua_get("expand()")
+  eq({ result.lines, result.start, result["end"], result.next }, { { "  foo()" }, 2, 2, 3 })
+  eq(
+    view_texts(),
+    { "function root()", "  foo(foo())", "  foo()", "… 1 lines", "  bar()", "end" }
+  )
+  eq(child.lua_get("api.view_rows({}).rows[4]"), { id = 1, line = 3, text = "… 1 lines" })
+end
+
+T["fold_lines 0 disables folding"] = function()
+  fold_lines(0)
+  child.lua("expand()")
+  eq(view_texts(), { "function root()", "  foo(foo())", "  foo()", "  bar()", "  bar()", "end" })
+end
+
+for _, lhs in ipairs({ "ze", "<CR>" }) do
+  T[lhs .. " on a folded row reveals the rest"] = function()
+    fold_lines(1)
+    child.lua("expand(); a.nvim_win_set_cursor(0,{4,0}); key(...)", { lhs })
+    eq(view_texts(), { "function root()", "  foo(foo())", "  foo()", "  bar()", "  bar()", "end" })
+    eq(
+      child.lua_get("{state.view.rows[4].lnum,state.view.rows[4].path,a.nvim_win_get_cursor(0)}"),
+      {
+        3,
+        { 1 },
+        { 4, 0 },
+      }
+    )
+    eq(child.lua_get("{history(caller),history(state.view.rows[3].buf),notice==nil}"), {
+      { false, 0 },
+      { false, 0 },
+      true,
+    })
+  end
+end
+
+T["calls inside a fold are not found until it is opened"] = function()
+  fold_lines(1)
+  child.lua("expand()")
+  eq(child.lua_get([[rpc.dispatch("expand",{symbol="bar",id=1}).error.code]]), "SYMBOL_NOT_FOUND")
+  child.lua([[a.nvim_win_set_cursor(0,{4,0}); key("ze"); answer=loc("other.lua",1,9)]])
+  eq(child.lua_get([[rpc.dispatch("expand",{symbol="bar",id=1}).result.lines]]), {
+    "function bar() return 1 end",
+  })
+end
+
+T["lines narrows the body and does not fold"] = function()
+  fold_lines(1)
+  local result = child.lua_get(
+    [[rpc.dispatch("expand",{symbol="foo",line=2,lines={start=3,["end"]=10}}).result]]
+  )
+  eq({ result.lines, result.start, result["end"], result.next }, { { "  bar()" }, 3, 3, nil })
+  eq(view_texts(), { "function root()", "  foo(foo())", "  bar()", "  bar()", "end" })
+end
+
+T["lines clamps a range that starts before the body"] = function()
+  local result =
+    child.lua_get([[rpc.dispatch("expand",{symbol="foo",line=2,lines={start=1,["end"]=2}}).result]])
+  eq({ result.lines, result.start, result["end"] }, { { "  foo()" }, 2, 2 })
+end
+
+for name, case in pairs({
+  ["lines must be a table"] = { [["3-4"]], "lines" },
+  ["lines needs an end"] = { "{start=3}", "lines.end" },
+  ["lines needs a positive start"] = { '{start=0,["end"]=3}', "lines.start" },
+  ["lines end must not precede start"] = { '{start=3,["end"]=2}', "lines.end" },
+  ["lines must overlap the body"] = { '{start=4,["end"]=9}', "lines" },
+}) do
+  T[name] = function()
+    child.lua(
+      "before=snapshot(); bad=rpc.dispatch('expand',{symbol='foo',line=2,lines=" .. case[1] .. "})"
+    )
+    eq(
+      child.lua_get("{bad.error.code,bad.error.data.arg,vim.deep_equal(before,snapshot())}"),
+      { "INVALID_ARGS", case[2], true }
+    )
+  end
+end
+
+T["recursive expansion folds nested bodies"] = function()
+  fold_lines(1)
+  child.lua([[api.expand({symbol="foo",line=2,recursive=true,scope="all",max_depth=2})]])
+  eq(vim.tbl_contains(view_texts(), "… 1 lines"), true)
+  eq(child.lua_get("state.view.next_id"), 2)
 end
 
 return T
