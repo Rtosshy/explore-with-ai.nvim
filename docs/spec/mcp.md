@@ -22,6 +22,22 @@ claude mcp add explore-with-ai -- explore-with-ai-mcp
 claude mcp add explore-with-ai -e EXPLORE_WITH_AI_SOCKET=/path/to/nvim.sock -- explore-with-ai-mcp
 ```
 
+### 配り方
+
+このリポジトリを、そのまま Claude Code のプラグインとして入れられるようにする。
+
+```sh
+go install github.com/Rtosshy/explore-with-ai.nvim/mcp/cmd/explore-with-ai-mcp@main
+claude plugin marketplace add Rtosshy/explore-with-ai.nvim
+claude plugin install explore-with-ai@explore-with-ai
+```
+
+- `.claude-plugin/plugin.json`：名前は `explore-with-ai`。`mcpServers` に `explore-with-ai` を直接書き、`command` は PATH にある `explore-with-ai-mcp` とする。
+- `.claude-plugin/marketplace.json`：プラグインは 1 つで、`source` は `"./"`（リポジトリの一番上）。
+- skill は `skills/` から自動で読み込まれる。
+- 一番上に `.mcp.json` は置かない。このリポジトリを Claude Code で開いた人に、プロジェクトの MCP サーバーとしても登録されてしまうため。
+- `version` は書かない。バージョンを決めるまでは `main` の中身をそのまま配る。
+
 ## 使用技術
 
 決めた理由と比較は [ADR 0001](../adr/0001-mcp-server-go-stack.md) を参照。
@@ -53,7 +69,7 @@ mcp/
 ```
 
 - Lua のプラグインと同じリポジトリに置くが、`go.mod` は `mcp/` の下に分ける（プラグインを使うだけの人が Go のモジュールを意識しなくて済むように）。
-- インストール：`go install github.com/Rtosshy/explore-with-ai.nvim/mcp/cmd/explore-with-ai-mcp@latest`
+- インストール：`go install github.com/Rtosshy/explore-with-ai.nvim/mcp/cmd/explore-with-ai-mcp@main`（タグを付けるまでは `main`）
 - pid の生存確認は `syscall.Kill(pid, 0)` を使う（macOS / Linux）。Windows は当面対象外。
 
 ## ライフサイクル
@@ -68,7 +84,7 @@ AI クライアント              MCP サーバー                       nvim
      │                         │── dispatch("hello") ───────────▶│ プロトコルのバージョン確認
      │                         │── dispatch("step_in", params) ─▶│ ジャンプ・フォーカス
      │                         │◀─ { ok, result } ───────────────│
-     │◀─ content(text) + structuredContent                        │
+     │◀─ content(text) ────────│                                 │
 ```
 
 - **nvim への接続は遅延させる**：`initialize` の時点ではまだ繋がない。最初の `tools/call` で接続する。nvim をあとから起動しても使えるようにするため。
