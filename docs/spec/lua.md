@@ -18,6 +18,7 @@ lua/explore_with_ai/
     ├── focus.lua     # フォーカスのハイライト・スクロール位置
     ├── annot.lua     # 解説（virt_lines）の追加・更新・削除・再描画
     ├── layout.lua    # 折り返し・表示幅の計算（純粋関数）
+    ├── stack.lua     # step_in の呼び出し位置・表示・フォーカスを控えて、戻す
     ├── view.lua      # 展開ビュー（行のリスト・展開・閉じる・描き直し・位置の変換）
     └── registry.lua  # ソケット情報の書き出し（servers/<pid>.json）
 ```

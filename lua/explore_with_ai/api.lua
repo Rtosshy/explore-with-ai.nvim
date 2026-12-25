@@ -5,6 +5,7 @@ local nvim = vim.api
 local annot = require("explore_with_ai.core.annot")
 local errors = require("explore_with_ai.errors")
 local nav = require("explore_with_ai.core.nav")
+local stack = require("explore_with_ai.core.stack")
 local state = require("explore_with_ai.state")
 
 local function optional(value)
@@ -485,10 +486,10 @@ function M.step_in(params)
   if nvim.nvim_win_get_buf(win) ~= buf or nvim.nvim_buf_get_changedtick(buf) ~= tick then
     errors.raise("INTERNAL", "Caller changed during definition lookup")
   end
-  local frame = state.capture(win, line, col)
+  local frame = stack.capture(win, line, col, state.current)
   local ok, shown = pcall(show, win, target_buf, dest.path)
   if not ok then
-    state.release(frame)
+    stack.release(frame)
     error(shown, 0)
   end
   table.insert(state.stack, frame)
@@ -521,7 +522,7 @@ function M.step_out(params)
   end
   buf = show(win, buf, frame.path)
   table.remove(state.stack)
-  local view, ranges = state.restore(frame, buf)
+  local view, ranges = stack.restore(frame, buf)
   if #ranges > 0 then
     require("explore_with_ai.core.focus").draw(buf, ranges)
     state.current = { buf = buf, ranges = ranges }
