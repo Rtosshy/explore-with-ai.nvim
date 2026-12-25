@@ -873,7 +873,12 @@ end
 
 ---@param buf integer
 function M.forget_view(buf)
-  if state.view and state.view.buf == buf then
+  local v = state.view
+  if v and v.buf == buf then
+    if v.layout == "split" and state.win == v.win then
+      local origin_win = v.origin.win
+      state.win = origin_win and nvim.nvim_win_is_valid(origin_win) and origin_win or nil
+    end
     state.view = nil
   end
 end
@@ -941,7 +946,7 @@ local function load_body(dest)
     nvim.nvim_buf_get_lines(buf, first - 1, last, true)
 end
 
-local function root(line)
+local function root(line, layout)
   local win = target()
   local origin = window.capture(win)
   local ranges = not line
@@ -955,7 +960,15 @@ local function root(line)
     nav.function_range(origin.buf, base, base == origin.cursor[1] and origin.cursor[2] or 0)
   local rows =
     view.rows(origin.buf, first, nvim.nvim_buf_get_lines(origin.buf, first - 1, last, true))
-  return { origin = origin, win = win, rows = rows, expansions = {}, next_id = 1 }, ranges
+  return {
+    origin = origin,
+    win = win,
+    layout = layout,
+    rows = rows,
+    expansions = {},
+    next_id = 1,
+  },
+    ranges
 end
 
 local NON_FATAL_EXPAND = {
@@ -971,7 +984,11 @@ local NON_FATAL_EXPAND = {
 local function check_target(v, row, initial_view)
   local expected_view = initial_view ~= nil and initial_view or (v.buf and v or nil)
   local expected_buf = initial_view and initial_view.buf or (v.buf or v.origin.buf)
-  if state.view ~= expected_view or nvim.nvim_win_get_buf(v.win) ~= expected_buf then
+  if
+    state.view ~= expected_view
+    or not nvim.nvim_win_is_valid(v.win)
+    or nvim.nvim_win_get_buf(v.win) ~= expected_buf
+  then
     errors.raise("INTERNAL", "Target changed during definition lookup")
   end
   check_row(row)
@@ -1004,6 +1021,10 @@ function M.expand(params, deadline)
   if line ~= nil then
     integer("line", line)
   end
+  local layout = default(params.layout, "replace")
+  if layout ~= "replace" and layout ~= "split" then
+    invalid("layout", 'expected "replace" or "split"')
+  end
   local recursive = default(params.recursive, false)
   if type(recursive) ~= "boolean" then
     invalid("recursive", "expected a boolean, got " .. type(recursive))
@@ -1019,8 +1040,10 @@ function M.expand(params, deadline)
   local initial_view = state.view
   local v, ranges = initial_view, nil
   if not v then
-    v, ranges = root(line)
-    check_pinned(v.win)
+    v, ranges = root(line, layout)
+    if layout == "replace" then
+      check_pinned(v.win)
+    end
   end
   local index, col, found = view.find(v.rows, params.symbol, occurrence, line, id, ranges)
   if not index then
@@ -1153,6 +1176,11 @@ end
 ---@return table
 function M.close_view()
   local v = active_view()
+  if window.can_close_split(v) then
+    window.close_split(v)
+    vim.cmd.redraw()
+    return M.get_location({})
+  end
   local origin = v.origin
   local buf = origin.buf
   check_pinned(v.win)
@@ -1176,15 +1204,23 @@ function M.jump_from_view()
   local cursor = nvim.nvim_win_get_cursor(v.win)
   local row = v.rows[cursor[1]]
   check_row(row)
-  local dest = definition(row, cursor[2], vim.fn.expand("<cword>"))
-  check_pinned(v.win)
+  local word = nvim.nvim_win_call(v.win, function()
+    return vim.fn.expand("<cword>")
+  end)
+  local dest = definition(row, cursor[2], word)
+  local dest_win = window.jump_target(v)
+  check_pinned(dest_win, nav.loaded_buffer(dest.path))
   local buf = prepare(dest.path, dest.line) or vim.fn.bufadd(dest.path)
   check_target(v, row)
-  window.leave(v, show_buffer, buf)
+  if not nvim.nvim_win_is_valid(dest_win) then
+    dest_win = window.jump_target(v)
+    check_pinned(dest_win, buf)
+  end
+  window.leave(v, show_buffer, buf, dest_win)
   vim.bo[buf].buflisted = true
   local line = math.min(dest.line, nvim.nvim_buf_line_count(buf))
-  apply(v.win, { { start = line } })
-  move(v.win, line, dest.col)
+  apply(dest_win, { { start = line } })
+  move(dest_win, line, dest.col)
 end
 
 return M

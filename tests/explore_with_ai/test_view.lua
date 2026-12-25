@@ -667,4 +667,161 @@ T["view.calls extracts treesitter and fallback call sites"] = function()
   })
 end
 
+T["split layout opens a side-by-side window and preserves the original window"] = function()
+  child.lua([[
+    origin_win=a.nvim_get_current_win()
+    vim.wo[0][0].statuscolumn="old"
+    vim.fn.winrestview({topline=2})
+    before_view=vim.fn.winsaveview()
+    expand({symbol="foo",line=2,layout="split"})
+  ]])
+  eq(
+    child.lua_get([[{
+      #a.nvim_list_wins(),
+      a.nvim_get_current_win()==state.view.win,
+      state.win==state.view.win,
+      state.view.win~=origin_win,
+      state.view.origin.win==origin_win,
+      state.view.layout,
+      a.nvim_win_get_buf(origin_win)==caller,
+      a.nvim_win_get_buf(state.view.win)==state.view.buf,
+      vim.wo[origin_win][0].statuscolumn,
+      vim.deep_equal(before_view,a.nvim_win_call(origin_win,vim.fn.winsaveview)),
+      vim.wo[state.view.win][0].foldenable,
+      a.nvim_eval_statusline(vim.wo[state.view.win].statuscolumn,{use_statuscol_lnum=3}).str,
+      history(caller),
+    }]]),
+    { 2, true, true, true, true, "split", true, true, "old", true, false, "2 ", { false, 0 } }
+  )
+end
+
+T["close_view closes the split window and returns to the original window"] = function()
+  child.lua([[
+    origin_win=a.nvim_get_current_win()
+    expand({symbol="foo",line=2,layout="split"})
+    view_buf=state.view.buf
+    closed=api.close_view()
+  ]])
+  eq(
+    child.lua_get([[{
+      #a.nvim_list_wins(),
+      a.nvim_get_current_win()==origin_win,
+      state.win==origin_win,
+      state.view==nil,
+      a.nvim_buf_is_valid(view_buf),
+      closed.file,
+      history(caller),
+    }]]),
+    { 1, true, true, true, false, "caller.lua", { false, 0 } }
+  )
+end
+
+T["q closes the split window and returns to the original window"] = function()
+  child.lua([[
+    origin_win=a.nvim_get_current_win()
+    expand({symbol="foo",line=2,layout="split"})
+    view_buf=state.view.buf
+    key("q")
+  ]])
+  eq(
+    child.lua_get([[{
+      #a.nvim_list_wins(),
+      a.nvim_get_current_win()==origin_win,
+      state.win==origin_win,
+      state.view==nil,
+      a.nvim_buf_is_valid(view_buf),
+      a.nvim_get_current_buf()==caller,
+      history(caller),
+    }]]),
+    { 1, true, true, true, false, true, { false, 0 } }
+  )
+end
+
+T["gd in a split view closes the split and opens the definition in the original window"] = function()
+  child.lua([[
+    origin_win=a.nvim_get_current_win()
+    expand({symbol="foo",line=2,layout="split"})
+    a.nvim_win_set_cursor(0,{3,3})
+    key("gd")
+  ]])
+  eq(
+    child.lua_get([[{
+      #a.nvim_list_wins(),
+      a.nvim_get_current_win()==origin_win,
+      state.win==origin_win,
+      state.view==nil,
+      api.get_location({}).file,
+      a.nvim_win_get_cursor(0),
+      history(caller),
+    }]]),
+    { 1, true, true, true, "target.lua", { 1, 9 }, { false, 0 } }
+  )
+end
+
+T["closing a split view falls back when the original window was closed"] = function()
+  child.lua([[
+    origin_win=a.nvim_get_current_win()
+    expand({symbol="foo",line=2,layout="split"})
+    a.nvim_win_close(origin_win,true)
+    closed=api.close_view()
+  ]])
+  eq(
+    child.lua_get(
+      "{#a.nvim_list_wins(),a.nvim_get_current_buf()==caller,state.view==nil,closed.file}"
+    ),
+    { 1, true, true, "caller.lua" }
+  )
+end
+
+T["subsequent expand keeps the existing view despite a mismatched layout"] = function()
+  child.lua([[
+    expand({symbol="foo",line=2,layout="split"})
+    expand({symbol="foo",line=2,layout="replace"})
+  ]])
+  eq(
+    child.lua_get("{#a.nvim_list_wins(),state.view.layout,api.get_location({}).view.expansions}"),
+    { 2, "split", 2 }
+  )
+end
+
+T["a redirected BufEnter rolls back split view creation"] = function()
+  child.lua([[
+    other=a.nvim_create_buf(true,true)
+    a.nvim_create_autocmd("BufEnter",{callback=function()
+      if vim.bo.buftype=="nofile" then
+        vim.cmd("hide buffer "..other)
+        return true
+      end
+    end})
+    wins_before=a.nvim_list_wins()
+    before=snapshot()
+    res=rpc.dispatch("expand",{symbol="foo",layout="split"})
+  ]])
+  eq(
+    child.lua_get(
+      "{res.ok,vim.deep_equal(wins_before,a.nvim_list_wins()),vim.deep_equal(before,snapshot())}"
+    ),
+    { false, true, true }
+  )
+end
+
+T["invalid layout raises INVALID_ARGS with data.arg layout"] = function()
+  child.lua([[
+    before=snapshot()
+    bad=rpc.dispatch("expand",{symbol="foo",layout="overlay"})
+    non_str=rpc.dispatch("expand",{symbol="foo",layout=false})
+  ]])
+  eq(
+    child.lua_get([[{
+      bad.error.code,
+      bad.error.data.arg,
+      non_str.error.code,
+      non_str.error.data.arg,
+      vim.deep_equal(before,snapshot()),
+      history(caller),
+    }]]),
+    { "INVALID_ARGS", "layout", "INVALID_ARGS", "layout", true, { false, 0 } }
+  )
+end
+
 return T
