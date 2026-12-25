@@ -55,14 +55,14 @@ lua/explore_with_ai/
 
 - `state.win` のカーソルの位置。`line` は 1 始まり、`col` は 1 始まりのバイト位置。`word` はカーソル下の単語。
 - `symbol`：位置を囲む関数の名前。treesitter で親のノードをたどり、関数のノードの `name` から取る。パーサーがない・関数の外・名前がないときは入れない。
-- `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。
+- `focus`：`{ file, ranges = { { start, end } } }`。フォーカスがなければ入れない。範囲はバッファの編集（`nvim_buf_attach` の `on_lines`）に合わせて更新するので、上に行が増減しても今の行番号になる。行を同じ数の行で置き換えた（`gcc` など）ときは動かない。範囲の行がすべて消えたら、残っているいちばん近い行になる。undo すれば元の範囲に戻る。
 - `annotations`：すべてのバッファの解説の数。`depth` は、作るフェーズまでは `0`。
 
 ### `read_range(file?, start, end)`
 
 戻り値：`{ file, start, end, lines, total, next? }`
 
-- `file` を省略すると `state.win` のバッファ。読み込み済みのバッファがあれば、その内容（保存していない変更も含む）を返す。なければファイルから直接読み、バッファは作らない。
+- `file` を省略すると `state.win` のバッファ。読み込み済みのバッファがあれば、その内容（保存していない変更も含む）を返す。なければファイルから直接読み、バッファは作らない。文字コードは、開いたときと同じ結果になるように `fileencodings` の順に試して UTF-8 に変換する（どれにも合わなければ latin1）。UTF-8 として正しくないバイトが残るときは、RPC で送れるように `�` に置き換えて返す。
 - `start` が最後の行（`total`）より後ろなら `INVALID_ARGS`。`end` が後ろなら最後の行までに縮める。
 - 一度に返すのは **500 行** まで。それより長ければ先頭の 500 行だけを返し、続きの最初の行番号を `next` に入れる。エラーにすると AI が範囲を決め直してもう一度呼ぶことになるため。
 
@@ -74,7 +74,8 @@ lua/explore_with_ai/
    - 読み込みは `state.win` の中で行う。ユーザーの `FileType` / `BufReadPost` の autocmd が、ウィンドウの設定や前回のカーソル位置の復元をするため。画面の外で読み込むと、それが効かない。
    - 確認の画面が出ると、ユーザーが答えるまで RPC が止まるので、出ないようにする。
      - 異常終了した nvim のスワップファイルが残っている：読み取り専用で開く。
-     - 開いた後に、ディスク上のファイルが変わっている：行を確かめる前に `:checktime` で確認を済ませる。未保存の変更があれば、バッファの内容を残す。なければ、ユーザーの `autoread` に従う。
+     - 開いた後に、ディスク上のファイルが変わっている：行を確かめる前に `:checktime` で確認を済ませる。未保存の変更があれば、バッファの内容を残し、`vim.notify` でユーザーに知らせる。なければ、ユーザーの `autoread` に従う。
+   - `state.win` に `winfixbuf` が付いていて、別のファイルを表示することになるなら、何も変えずに `WINDOW_FIXED` を返す。
    - ユーザーの autocmd がエラーを出しても、読み込みと表示ができていれば成功とする。
 3. `line` があれば、カーソルをその行の最初の空白でない文字に置き、`focus` と同じ処理でその行をハイライトする。なければ、カーソルは nvim が覚えている位置のままにし、前のフォーカスを消す。
 4. 戻り値：`{ file, line, col, symbol? }`（`get_location` と同じ意味）
@@ -105,7 +106,7 @@ lua/explore_with_ai/
 
 `ranges` は `{ start, end?, symbol?, occurrence? }` のリスト（1 始まり、`end` を省略すると `start` と同じ行）。最初の範囲を「主役」として扱う。
 
-**api と core の分担**：引数のチェック（行番号がバッファの中か、`start <= end` か）と、エラーコード（`INVALID_ARGS` / `SYMBOL_NOT_FOUND`）を作るのは `api`。`core/focus.lua` は正しい値が来る前提で描き、状態を持たない。`state.current` を書くのは `api`。
+**api と core の分担**：引数のチェック（行番号がバッファの中か、`start <= end` か）と、エラーコード（`INVALID_ARGS` / `SYMBOL_NOT_FOUND`）を作るのは `api`。`core/focus.lua` は正しい値が来る前提で描く。編集に合わせて範囲を更新するので、`state.current` は `core/focus.lua` が書く。
 
 1. **単語を探す**（何か描く前に全部探す）。範囲ごとに、範囲の中の行から `symbol` を探す。
    - 文字列としてそのまま探す（正規表現にしない）。大文字と小文字は区別する。
@@ -285,7 +286,8 @@ view = {
 state = {
   win = nil,             -- AI が操作するウィンドウ
   stack = {},            -- step_in の履歴: { file, line, col, range }
-  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } } }
+  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } }, lines, undo_state, last_state, saved }。lines は行のハイライトの extmark の id、saved は undo の番号（changenr()）ごとの範囲の控え
+  focus_attached = {},   -- buf -> 編集の通知を受け取っているか
   annotations = {},      -- id -> { buf, extmark_id, text, position }
   next_annotation = 1,   -- 次の解説の id
   hidden = false,        -- 解説を隠しているか

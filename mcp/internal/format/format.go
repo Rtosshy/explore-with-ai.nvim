@@ -46,6 +46,8 @@ func Error(code, message string) string {
 		return text + "\nhint: check that Neovim is running with explore-with-ai.nvim loaded"
 	case "PROTOCOL_MISMATCH":
 		return text + "\nhint: use matching versions of the plugin and MCP server"
+	case "WINDOW_FIXED":
+		return text + "\nhint: ask the user to close that window or to unset 'winfixbuf' in it"
 	case "INVALID_ARGS":
 		return text + "\nhint: correct the argument named in the message and retry"
 	case "SYMBOL_NOT_FOUND":
