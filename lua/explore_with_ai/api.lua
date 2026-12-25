@@ -111,8 +111,13 @@ local function current_focus()
     return nil
   end
   local ranges = {}
-  for i, range in ipairs(current.ranges) do
-    ranges[i] = { start = range.start, ["end"] = range["end"] }
+  local focus = require("explore_with_ai.core.focus")
+  for i in ipairs(current.ranges) do
+    ranges[i] = focus.range_at(current.buf, i)
+    if not ranges[i] then
+      state.current = nil
+      return nil
+    end
   end
   return { file = filename(current.buf), ranges = ranges }
 end
@@ -143,14 +148,95 @@ local function check_file(path)
   end
 end
 
+-- UTF-8 to UTF-8 is a no-op in iconv, even for invalid input.
+local function valid_utf8(text)
+  local i = text:find("[\128-\255]")
+  while i do
+    local lead, second = text:byte(i, i + 1)
+    if lead < 0xC2 or lead > 0xF4 or not second then
+      return false
+    end
+    -- Exclude overlong sequences, surrogates and values above U+10FFFF.
+    if
+      (lead == 0xE0 and second < 0xA0)
+      or (lead == 0xED and second >= 0xA0)
+      or (lead == 0xF0 and second < 0x90)
+      or (lead == 0xF4 and second >= 0x90)
+    then
+      return false
+    end
+    local last = i + (lead < 0xE0 and 1 or lead < 0xF0 and 2 or 3)
+    for j = i + 1, last do
+      local byte = text:byte(j)
+      if not byte or byte < 0x80 or byte > 0xBF then
+        return false
+      end
+    end
+    i = text:find("[\128-\255]", last + 1)
+  end
+  return true
+end
+
+local boms = {
+  { "\255\254\0\0", "utf-32le" },
+  { "\0\0\254\255", "utf-32be" },
+  { "\239\187\191", "utf-8" },
+  { "\255\254", "utf-16le" },
+  { "\254\255", "utf-16be" },
+}
+
+local function convert(bytes, encoding)
+  if encoding == "default" then
+    local locale = vim.v.ctype
+    encoding = locale:match("%.([^@]+)")
+      or ((locale == "C" or locale == "POSIX") and "ascii" or "utf-8")
+  end
+  if encoding == "ucs-bom" then
+    for _, bom in ipairs(boms) do
+      if vim.startswith(bytes, bom[1]) then
+        if bom[2] == "utf-8" then
+          return convert(bytes, "utf-8")
+        end
+        return convert(bytes:sub(#bom[1] + 1), bom[2])
+      end
+    end
+    return nil
+  end
+  if encoding:lower():match("^utf%-?8$") then
+    if valid_utf8(bytes) then
+      return (bytes:gsub("^\239\187\191", ""))
+    end
+    return nil
+  end
+  local text = vim.iconv(bytes, encoding, "utf-8")
+  -- iconv may silently substitute question marks for unconvertible bytes.
+  if text and valid_utf8(text) and vim.iconv(text, "utf-8", encoding) == bytes then
+    return text
+  end
+end
+
+local function decode(bytes)
+  local encodings = vim.opt.fileencodings:get()
+  if #encodings == 0 then
+    encodings = { vim.go.fileencoding ~= "" and vim.go.fileencoding or "utf-8" }
+  end
+  for _, encoding in ipairs(encodings) do
+    local text = convert(bytes, encoding)
+    if text then
+      return text
+    end
+  end
+  return vim.iconv(bytes, "latin1", "utf-8")
+end
+
 local function read_file(path)
   check_file(path)
-  local lines = vim.fn.readfile(path)
-  -- An empty buffer still has one addressable line.
-  if #lines == 0 then
-    lines[1] = ""
-  end
-  return lines
+  -- Decode before splitting: a newline can span multiple bytes.
+  local file = assert(io.open(path, "rb"))
+  local bytes = file:read("*a")
+  file:close()
+  local text = decode(bytes):gsub("\r\n", "\n"):gsub("\n$", "")
+  return vim.split(text, "\n", { plain = true })
 end
 
 -- bufnr() matches names as patterns, so it can return another file.
@@ -274,6 +360,12 @@ local function settle_disk_change(buf)
     buffer = buf,
     callback = function()
       vim.v.fcs_choice = ""
+      if vim.v.fcs_reason == "conflict" then
+        local file = filename(buf)
+        vim.schedule(function()
+          vim.notify(file .. " changed on disk. Kept unsaved changes.", vim.log.levels.WARN)
+        end)
+      end
     end,
   })
   -- An error from a user's autocmd does not matter here: the buffer stays usable.
@@ -329,6 +421,16 @@ function M.open(params)
   end
   local win = target()
   local buf = loaded_buffer(path)
+  local shown = nvim.nvim_win_get_buf(win)
+  if shown ~= buf and vim.wo[win].winfixbuf then
+    local file = filename(shown)
+    errors.raise(
+      "WINDOW_FIXED",
+      ("Window is pinned to %s. Close that window or unset 'winfixbuf'."):format(
+        file ~= "" and file or "[No Name]"
+      )
+    )
+  end
   local total
   if buf then
     settle_disk_change(buf)

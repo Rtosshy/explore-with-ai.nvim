@@ -866,6 +866,28 @@ T["_show()"]["only opens the fold when the range is then on screen"] = function(
   eq(child.fn.foldclosed(6), -1)
 end
 
+T["range_at()"] = MiniTest.new_set()
+
+T["range_at()"]["clamps a deleted last range to the new EOF"] = function()
+  fill_buffer(4)
+  child.lua([[focus.apply(0, {{start=3,["end"]=4}})]])
+  child.api.nvim_buf_set_lines(0, 2, -1, true, {})
+  eq(child.lua_get("focus.range_at(0,1)"), { start = 2, ["end"] = 2 })
+end
+
+T["range_at()"]["expands only the range containing an insertion"] = function()
+  fill_buffer(4)
+  child.lua([[focus.apply(0, {{start=1,["end"]=3},{start=2}})]])
+  child.api.nvim_buf_set_lines(0, 1, 1, true, { "inserted" })
+  eq(child.lua_get("focus.range_at(0,1)"), { start = 1, ["end"] = 4 })
+  eq(child.lua_get("focus.range_at(0,2)"), { start = 3, ["end"] = 3 })
+end
+
+T["range_at()"]["forgets all anchors on clear"] = function()
+  child.lua([[focus.apply(0, {{start=1}}); focus.clear()]])
+  eq(child.lua_get("focus.range_at(0,1) == nil"), true)
+end
+
 T["apply()"] = MiniTest.new_set()
 
 T["apply()"]["merges overlapping line highlights and draws each range's words"] = function()

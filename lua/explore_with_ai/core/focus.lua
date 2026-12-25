@@ -2,10 +2,13 @@
 --- and a stronger highlight on chosen symbols.
 --- Holds no state; see docs/spec/lua.md (focus).
 ---@class explore_with_ai.core.focus
----@field ns integer the namespace of every focus extmark
+---@field ns integer the namespace of the visible highlights
 local M = {}
 
 M.ns = vim.api.nvim_create_namespace("explore_with_ai_focus")
+
+-- Merged highlights cannot track individual ranges. Their indices are stable IDs.
+local range_ns = vim.api.nvim_create_namespace("explore_with_ai_focus_ranges")
 
 -- Above treesitter's highlights (100); the symbol above the line background.
 local PRIORITY_LINE = 200
@@ -232,6 +235,7 @@ function M.clear()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(buf) then
       vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
+      vim.api.nvim_buf_clear_namespace(buf, range_ns, 0, -1)
     end
   end
 end
@@ -499,6 +503,21 @@ end
 ---@field symbol string
 ---@field found integer
 
+---@param buf integer
+---@param index integer
+---@return {start: integer, end: integer}?
+function M.range_at(buf, index)
+  local mark = vim.api.nvim_buf_get_extmark_by_id(buf, range_ns, index, { details = true })
+  if not mark[1] then
+    return nil
+  end
+  -- A deleted range collapses to the nearest surviving line, even at EOF.
+  local total = vim.api.nvim_buf_line_count(buf)
+  local first = math.min(mark[1] + 1, total)
+  local last = mark[3].end_row + (mark[3].end_col > 0 and 1 or 0)
+  return { start = first, ["end"] = math.max(first, math.min(last, total)) }
+end
+
 --- Replaces the previous focus and brings the first range into view.
 ---@param win integer window ID, or 0 for the current window
 ---@param ranges explore_with_ai.core.focus.Range[]
@@ -526,7 +545,12 @@ function M.apply(win, ranges)
   M.clear()
   M.define_highlights()
   M._draw_lines(buf, M._merge_ranges(spans))
-  for _, r in ipairs(applied) do
+  for i, r in ipairs(applied) do
+    vim.api.nvim_buf_set_extmark(buf, range_ns, r.start - 1, 0, {
+      id = i,
+      end_row = r["end"],
+      end_col = 0,
+    })
     M._draw_words(buf, r.words)
   end
   local first = applied[1]
