@@ -10,7 +10,7 @@ Show one place, make one point, then stop. The user reads at their own speed, so
 ## Before the first stop
 
 1. Find where they are with `nvim_where`. Ask a question only if you cannot tell which code they mean. Guess the depth, and correct it as they react.
-2. Read the code with `nvim_read` before you talk about it, so that every line you point at is one you have seen.
+2. Read the code with `nvim_read` before you talk about it, so that every line you point at is one you have seen. Do not guess file names. If you do not know where a function is, step into it from a call when you reach that stop.
 3. Choose 3 to 8 stops that follow the execution: entry, core, exit. For a bug: cause, how it spreads, effect. Leave side calls out of the route.
 4. Say the route in one or two sentences and show the first stop in the same turn. The route may change with their questions.
 
