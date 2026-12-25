@@ -19,14 +19,20 @@ local function map(buf, lhs, action)
   end, { buffer = buf, silent = true })
 end
 
-local function expand_at_cursor(plugin)
+local function expand_at_cursor(plugin, recursive)
   local cursor = api.nvim_win_get_cursor(0)
   local row = state.view.rows[cursor[1]]
   local word = vim.fn.expand("<cword>")
   local matches = require("explore_with_ai.core.focus").find_symbol({ row.text }, 1, word)
   for i, m in ipairs(matches or {}) do
     if m[2] <= cursor[2] and cursor[2] < m[3] then
-      return plugin.expand({ symbol = word, line = row.lnum, id = view.id(row), occurrence = i })
+      return plugin.expand({
+        symbol = word,
+        line = row.lnum,
+        id = view.id(row),
+        occurrence = i,
+        recursive = recursive,
+      })
     end
   end
   errors.raise("SYMBOL_NOT_FOUND", "No word under the cursor")
@@ -34,6 +40,9 @@ end
 
 local function mappings(buf)
   map(buf, "ze", expand_at_cursor)
+  map(buf, "zE", function(plugin)
+    expand_at_cursor(plugin, true)
+  end)
   map(buf, "<CR>", expand_at_cursor)
   map(buf, "zc", function(plugin)
     plugin.collapse({ id = view.id(state.view.rows[vim.fn.line(".")]) })

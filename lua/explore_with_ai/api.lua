@@ -5,6 +5,7 @@ local nvim = vim.api
 local annot = require("explore_with_ai.core.annot")
 local errors = require("explore_with_ai.errors")
 local nav = require("explore_with_ai.core.nav")
+local scope = require("explore_with_ai.core.scope")
 local stack = require("explore_with_ai.core.stack")
 local state = require("explore_with_ai.state")
 local text = require("explore_with_ai.core.text")
@@ -828,12 +829,12 @@ function M.list_annotations(params)
   return { annotations = list, hidden = state.hidden }
 end
 
-local function check_scope(scope, allowed)
-  scope = default(scope, "all")
-  if not vim.list_contains(allowed, scope) then
+local function check_scope(value, allowed, fallback)
+  value = default(value, fallback or "all")
+  if not vim.list_contains(allowed, value) then
     invalid("scope", "expected one of " .. table.concat(allowed, ", "))
   end
-  return scope
+  return value
 end
 
 ---@param params table
@@ -970,15 +971,44 @@ local function root(line, layout)
     ranges
 end
 
-local function check_target(v, row)
+local NON_FATAL_EXPAND = {
+  NO_DEFINITION = true,
+  AMBIGUOUS = true,
+  NOT_EXPANDABLE = true,
+  NO_LSP = true,
+  VIEW_STALE = true,
+  SYMBOL_NOT_FOUND = true,
+  FILE_NOT_FOUND = true,
+}
+
+local function check_target(v, row, initial_view)
+  local expected_view = initial_view ~= nil and initial_view or (v.buf and v or nil)
+  local expected_buf = initial_view and initial_view.buf or (v.buf or v.origin.buf)
   if
-    state.view ~= (v.buf and v or nil)
+    state.view ~= expected_view
     or not nvim.nvim_win_is_valid(v.win)
-    or nvim.nvim_win_get_buf(v.win) ~= (v.buf or v.origin.buf)
+    or nvim.nvim_win_get_buf(v.win) ~= expected_buf
   then
     errors.raise("INTERNAL", "Target changed during definition lookup")
   end
   check_row(row)
+end
+
+local function row_indent(row)
+  return nvim.nvim_buf_call(row.buf, function()
+    return vim.fn.strdisplaywidth(row.text:match("^%s*"))
+  end)
+end
+
+local function has_ancestor_def(v, path, dest_path, dest_line)
+  local target_key = scope.resolve(dest_path) .. ":" .. dest_line
+  for _, anc_id in ipairs(path) do
+    local anc = v.expansions[anc_id]
+    if anc and (scope.resolve(anc.path) .. ":" .. anc.line) == target_key then
+      return true
+    end
+  end
+  return false
 end
 
 ---@param params table
@@ -995,13 +1025,20 @@ function M.expand(params, deadline)
   if layout ~= "replace" and layout ~= "split" then
     invalid("layout", 'expected "replace" or "split"')
   end
+  local recursive = default(params.recursive, false)
+  if type(recursive) ~= "boolean" then
+    invalid("recursive", "expected a boolean, got " .. type(recursive))
+  end
+  local expand_scope = check_scope(params.scope, { "project", "all" }, "project")
+  local max_depth = integer("max_depth", default(params.max_depth, 3))
   if id ~= nil and id ~= 0 then
     integer("id", id)
     if not active_view().expansions[id] then
       invalid("id", "unknown expansion")
     end
   end
-  local v, ranges = state.view, nil
+  local initial_view = state.view
+  local v, ranges = initial_view, nil
   if not v then
     v, ranges = root(line, layout)
     if layout == "replace" then
@@ -1018,19 +1055,89 @@ function M.expand(params, deadline)
   end
   local row = v.rows[index]
   check_row(row)
+  local changed = false
   local exp, first = view.existing(v, index, col)
   if not exp then
     local dest = definition(row, col, params.symbol, deadline)
-    check_target(v, row)
+    check_target(v, row, initial_view)
     local lines
     exp, lines = load_body(dest)
-    check_target(v, row)
+    check_target(v, row, initial_view)
     check_deadline(deadline)
     exp.symbol = params.symbol
-    local indent = nvim.nvim_buf_call(row.buf, function()
-      return vim.fn.strdisplaywidth(row.text:match("^%s*"))
-    end)
-    v, first = view.insert(v, index, col, exp, lines, indent)
+    v, first = view.insert(v, index, col, exp, lines, row_indent(row))
+    changed = true
+  end
+
+  if recursive and max_depth > 1 then
+    local root_buf = nvim.nvim_buf_is_valid(v.origin.buf)
+        and #vim.lsp.get_clients({ bufnr = v.origin.buf }) > 0
+        and v.origin.buf
+      or row.buf
+    local proj_root = scope.project_root(root_buf)
+    local cfg = require("explore_with_ai").config
+    local exclude_dirs = cfg.view and cfg.view.exclude_dirs
+
+    local function expand_children(parent_exp, depth)
+      if depth >= max_depth then
+        return
+      end
+      local calls =
+        view.calls(parent_exp.buf, parent_exp.start, parent_exp.start + parent_exp.count - 1)
+      for _, call in ipairs(calls) do
+        local call_idx = view.row_index(v, parent_exp.id, call.lnum)
+        if call_idx then
+          local call_row = v.rows[call_idx]
+          local child_exp = view.existing(v, call_idx, call.col)
+          if child_exp then
+            if
+              (
+                expand_scope ~= "project"
+                or scope.is_in_project(child_exp.path, proj_root, exclude_dirs)
+              )
+              and not has_ancestor_def(v, call_row.path, child_exp.path, child_exp.line)
+            then
+              expand_children(child_exp, depth + 1)
+            end
+          else
+            check_deadline(deadline)
+            local ok, res, child_lines = pcall(function()
+              check_row(call_row)
+              local dest = definition(call_row, call.col, call.symbol, deadline)
+              check_target(v, call_row, initial_view)
+              if
+                expand_scope == "project"
+                and not scope.is_in_project(dest.path, proj_root, exclude_dirs)
+              then
+                return nil
+              end
+              if has_ancestor_def(v, call_row.path, dest.path, dest.line) then
+                return nil
+              end
+              local loaded_exp, loaded_lines = load_body(dest)
+              check_target(v, call_row, initial_view)
+              check_deadline(deadline)
+              return loaded_exp, loaded_lines
+            end)
+            if not ok then
+              if not (type(res) == "table" and NON_FATAL_EXPAND[res.code]) then
+                error(res, 0)
+              end
+            elseif res and child_lines then
+              res.symbol = call.symbol
+              v = view.insert(v, call_idx, call.col, res, child_lines, row_indent(call_row))
+              changed = true
+              expand_children(res, depth + 1)
+            end
+          end
+        end
+      end
+    end
+
+    expand_children(exp, 1)
+  end
+
+  if changed then
     if v.buf then
       view.draw(v)
     else
@@ -1038,7 +1145,7 @@ function M.expand(params, deadline)
     end
     state.view, state.win = v, v.win
   end
-  view.reveal(v, index, first, exp.count)
+  view.reveal(v, index, first, view.subtree_count(v, first, exp.id))
   vim.cmd.redraw()
   return view.result(v, exp)
 end

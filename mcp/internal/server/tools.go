@@ -160,7 +160,7 @@ var tools = []tool{
 	{
 		name:        "nvim_expand",
 		title:       "Expand a call in place",
-		description: "Show the callee's body below the call, opening a view of the current function if needed. Returns up to 500 lines.",
+		description: "Show the callee's body below the call, opening a view of the current function if needed. Set recursive to also expand nested calls. Returns up to 500 lines.",
 		method:      "expand",
 		schema: json.RawMessage(`{
 			"type": "object",
@@ -169,7 +169,10 @@ var tools = []tool{
 				"line": {"type": "integer", "minimum": 1, "description": "Original source line, 1-based. Omit to search the view, or initially the focus or enclosing function."},
 				"occurrence": {"type": "integer", "minimum": 1, "description": "Which match to expand, counting from 1. Defaults to 1."},
 				"id": {"type": "integer", "minimum": 0, "description": "Search only this expansion, excluding nested expansions. Use 0 for the original code."},
-				"layout": {"type": "string", "enum": ["replace", "split"], "description": "How to display the view: replace the window (default) or open a vertical split."}
+				"layout": {"type": "string", "enum": ["replace", "split"], "description": "How to display the view: replace the window (default) or open a vertical split."},
+				"recursive": {"type": "boolean", "description": "Also expand calls inside the expanded body. Defaults to false."},
+				"scope": {"type": "string", "enum": ["project", "all"], "description": "Which nested calls recursive expansion follows: project files only, or all definitions. Defaults to project."},
+				"max_depth": {"type": "integer", "minimum": 1, "description": "Maximum depth for recursive expansion. Defaults to 3."}
 			},
 			"required": ["symbol"],
 			"additionalProperties": false
