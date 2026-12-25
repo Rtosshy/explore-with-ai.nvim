@@ -109,6 +109,35 @@ function M.function_range(buf, line, col)
   return math.max(1, line - 15), math.min(vim.api.nvim_buf_line_count(buf), line + 15)
 end
 
+--- Only a function definition can be expanded, never its enclosing declaration.
+---@param buf integer
+---@param line integer
+---@param col integer 0-based byte offset
+---@return integer? first
+---@return integer? last
+function M.function_body(buf, line, col)
+  local node, name = enclosing(buf, line, col)
+  if not name or not vim.treesitter.is_in_node_range(name, line - 1, col) then
+    return nil
+  end
+  local body = node:field("body")[1]
+  local first, _, last = node:range()
+  if first == last and (body or vim.bo[buf].filetype == "lua") then
+    return first + 1, first + 1
+  end
+  if not body then
+    return nil
+  end
+  local start, _, finish = body:range()
+  -- Lua's block excludes its delimiters.
+  if vim.bo[buf].filetype == "lua" then
+    return start + 1, finish + 1
+  end
+  if start + 1 < finish then
+    return start + 2, finish
+  end
+end
+
 ---@param source integer|string[] buffer or file contents
 ---@param ranges table[]
 ---@param symbol string

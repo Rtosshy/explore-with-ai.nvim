@@ -248,41 +248,93 @@ require("explore_with_ai").setup({
 | 解説の行には行番号が付かず、`j` / `k` でも止まらない | 仕様どおり（読むための表示なので） |
 | 解説の付いた行をユーザーが編集・削除した場合 | extmark は行に追従する。行が消えると extmark は消えずに隣の行へ寄るので、`state` 側の行番号は `nvim_buf_get_extmark_by_id` で取り直す |
 
-### `expand(symbol, opts?)`（ビュー）
+### 展開ビュー
 
 ビューは「行のリスト」で表す。各行が元のどこから来たかを持つ。
 
 ```lua
 view = {
   buf = vbuf,                 -- buftype=nofile, bufhidden=wipe, modifiable=false, filetype=元と同じ
-  origin = { win, buf, cursor, winview, statuscolumn, number },  -- B で戻るための情報
+  win = win,
+  origin = { buf, path, view, cursor },  -- 閉じたときに戻る場所
   rows = {
-    { buf = src, lnum = 307, path = {} },              -- 元のコード（深さ 0）
-    { buf = src, lnum = 296, path = { 1 }, pad = 2,    -- 展開 1 の中身（深さ 1）
-      header = "Fprintln  print.go:295" },
-    { buf = src, lnum = 1201, path = { 1, 2 }, pad = 4 },  -- 展開 1 の中の展開 2（深さ 2）
+    { buf = src, lnum = 307, path = {}, text = "..." },      -- 元のコード（深さ 0）
+    { buf = src, lnum = 296, path = { 1 }, pad = 2, ... },   -- 展開 1 の中身（深さ 1）
+    { buf = src, lnum = 1201, path = { 1, 2 }, pad = 4, ... },  -- 展開 1 の中の展開 2（深さ 2）
   },
+  expansions = { [1] = { id, symbol, file, line, col, buf, call = { path, buf, lnum, col } } },
   next_id = 2,
 }
 ```
 
 - `path`：その行が属している展開の id を、外側から順に並べたもの。深さは `#path`。
 - `pad`：呼び出し行のインデントの表示幅。展開した中身を呼び出し行より右に出すために使う。
+- 展開の id は 1 から始まり、閉じても使い回さない。元のコードは id 0 とする。
+- `core/view.lua` は行のリストの計算と描画だけを受け持つ。`state.view` を読み書きするのは `api`。
+- ビューは 1 つだけ。
 
-**展開の手順**
-1. ビューの行 → `rows[row]` で元のバッファと行番号に変換する。列は、ビューの行のテキストが元の行と同じなので、そのまま使える（`│` は inline の仮想テキストなので列をずらさない）。
-2. 元のバッファの LSP に `textDocument/definition` を同期で問い合わせる（`client:request_sync`）。結果が `LocationLink`（`targetUri` / `targetSelectionRange`）の場合にも対応する。
-3. 定義のあるファイルを、画面には出さずに読み込む：`vim.uri_to_bufnr` → `vim.fn.bufload`。`filetype` が空なら `vim.filetype.match` で設定する（treesitter と LSP が動くようにするため）。
-4. treesitter で、定義位置から親をたどって関数のノード（`function_declaration` / `method_declaration` / `func_literal` など）を見つける。その `body` フィールドの `{` と `}` の内側の行を、展開の中身にする。
-5. 中身の行を `rows` のカーソル行の直後に挿入する（新しい id を `path` に追加する）。
-6. ビュー全体を描き直す：`modifiable` を一時的にオンにして `nvim_buf_set_lines` → オフに戻す。名前空間をクリアしてから、各行に次の extmark を付け直す。
-   - `line_hl_group`：深さごとの背景色（`ExploreWithAiExp1` 〜 `ExploreWithAiExp5`）
-   - `virt_text_pos = "inline"`：`pad` ぶんの空白と、深さぶんの `│`
-   - 展開の先頭行には、`virt_lines_above` で見出し（`┌─ 関数名  ファイル:行`）
+#### `expand({ symbol, line?, occurrence?, id? })`
 
-**閉じる手順**：`path` にその展開の id を含む行をすべて取り除き、描き直す。
+1. **ビューがないとき**：もとになる行（`line`、なければ `state.win` のバッファにある最初のフォーカス範囲の先頭、それもなければカーソルの行）を `nav.function_range` に渡し、その範囲をビューの元のコードにする。`symbol` は、`line` があればその行、なければフォーカス範囲、フォーカスもなければこの範囲の全体から探す。`id` に 0 以外を渡したら `NO_VIEW`。
+2. **ビューがあるとき**：`line` は **元のファイルの行番号**。`id` があれば、その展開の中身の行（さらに内側の展開は含めない）だけを見る。
+   - `line` があれば、その行番号を持ち、`symbol` を含む行のうち、いちばん深いもの。同じ深さなら上のもの。`occurrence` はその行の中で数える。
+   - `line` がなければ、見る行の全体を上から数える。
+3. 定義を元のバッファの位置で問い合わせる（`nav.definition`）。0 件・2 件以上・時間切れ・LSP なしの扱いは `step_in` と同じ。
+4. 定義のファイルを画面に出さずに読み込む（`bufadd` → `bufload`）。スワップファイルとディスク上の変更の扱いは `open` と同じで、確認の画面を出さない。
+   - このとき、ユーザーの autocmd が設定したウィンドウのオプションと、前回のカーソル位置は残らない。画面に出さないで読むので、受け入れる。
+5. `nav.function_body(buf, line, col)` で中身の行を決める。関数のノードの `body` の、`{` と `}` の内側の行。1 行で書かれた関数は、その関数の行をそのまま使う。関数でない・本体がない（インターフェースのメソッドなど）・パーサーがないときは `NOT_EXPANDABLE`。
+6. 中身を呼び出し行の直後に入れる。同じ行に展開がすでにあれば、その後ろ。同じ呼び出しがすでに展開されていれば、何も足さずにその展開を返す。自分自身を呼ぶ関数も、1 段ずつ展開できる。
+7. カーソルを中身の先頭に置く。呼び出し行と中身の両方が見えるようにスクロールし、収まらなければ呼び出し行を画面の上に置く。
+8. 戻り値：`{ id, depth, symbol, file, line, start, end, total, lines, next? }`。`line` は定義の名前の行。`start`〜`lines` と `next` は `read_range` と同じ形で、500 行まで（ビューには全部入れる）。
 
-**`statuscolumn`（B）**：`%!v:lua.require'explore_with_ai'.stc()` を設定し、`rows[v:lnum].lnum`（元のファイルの行番号）を表示する。`v:virtnum ~= 0`（見出しの仮想行）のときは空白にする。展開した行は色を変える。ウィンドウとバッファの組み合わせにだけ効くよう、`vim.wo[win][0]` で設定する。`q` で戻るときに元の値へ戻す。
+- 失敗したら、画面もビューも変えない。
+- `symbol` が見つからなければ `SYMBOL_NOT_FOUND`。
+- `layout` の引数は、`split` を作る Phase 5 で足す。
+
+#### `collapse({ id })`
+
+`path` にその id を含む行をすべて取り除き、カーソルを呼び出し行に置く。中の展開も一緒に消える。戻り値：`{ closed = { id, ... }, expansions }`（`expansions` は残りの数）。知らない id は `INVALID_ARGS`。元のコードだけになっても、ビューは開いたまま。
+
+#### `view_rows({ start? })`
+
+戻り値：`{ file, expansions = { { id, parent, depth, symbol, file, line } }, rows = { { id, line, text } }, start, total, next? }`
+
+- `rows` はビューの行の順。`id` は行が属するいちばん内側の展開（元のコードは 0）、`line` は元のファイルの行番号。
+- `start` はビューの何行目からか（1 始まり）。一度に 500 行までで、続きがあれば `next` に入れる。
+
+#### `close_view()`
+
+ビューを閉じ、元のバッファ・カーソル・スクロール位置に戻す。元のバッファがアンロードされていたら、`step_out` と同じように開き直す。戻り値は `get_location` と同じ。
+
+#### ビューを開いている間
+
+- ビューがないときの `collapse` / `view_rows` / `close_view` は `NO_VIEW`。ユーザーが `:bnext` などでビューから離れると、バッファは消え、ビューもなくなったものとする（`BufWipeout`）。
+- `open` / `step_in` / `step_out` / `focus` / `annotate` / `references` と、`file` を省略した `read_range` は `VIEW_OPEN`。何も変えない。行番号が元のファイルのものかビューのものか決まらず、黙って閉じるとユーザーが読んでいる途中の画面が消えるため。ビューの中の解説とハイライトは Phase 5 で考える。
+- `get_location` は、カーソルの行の **元のファイルの位置** を返し、`view = { id, depth, expansions }` を足す。
+- 元のコードがビューを開いた後に編集され、行の中身が変わっていたら、その行の展開は `VIEW_STALE`。追従はしない（#52）。
+- ビューの操作は、`step_in` のスタックとフォーカスを変えない。元のバッファのフォーカスと解説はそのまま残る。
+
+#### 描き直し
+
+`modifiable` を一時的にオンにして `nvim_buf_set_lines` → オフに戻す（変えるのはビューのバッファだけ）。名前空間 `explore_with_ai_view` をクリアしてから、各行に次の extmark を付け直す。
+
+- `line_hl_group`：深さごとの背景色（`ExploreWithAiExp1` 〜 `ExploreWithAiExp5`、6 段目からは 5 と同じ）
+- `virt_text_pos = "inline"`：`pad` ぶんの空白と、深さぶんの `│`。列はずれない。
+- 展開の先頭行の上に見出しの仮想行：`┌─ [id] 関数名  ファイル:行`。id があるので、同じ関数を 2 か所で展開しても区別できる。
+
+**`statuscolumn`**：`rows[v:lnum].lnum`（元のファイルの行番号）を表示する。見出しと折り返しの行（`v:virtnum ~= 0`）では空白にする。`vim.wo[win][0]` で設定し、ビューのバッファだけに効かせるので、閉じれば元の値に戻る。
+
+**ビューのキーマップ**（ビューのバッファの中だけ）
+
+| キー | 動作 |
+|---|---|
+| `ze` / `<CR>` | カーソルの下の単語の呼び出しを展開する |
+| `zc` | カーソルを含む、いちばん内側の展開を閉じる |
+| `gd` | ビューを閉じ、カーソルの下の単語の定義を `open` と同じ処理で開く。定義が 1 つに決まらなければ、ビューは閉じない |
+| `gs` | その行の元のファイル・行・深さを表示する |
+| `q` | ビューを閉じて元に戻る |
+
+エラーは `vim.notify` で知らせる。
 
 ## ハイライトグループ（`default = true` で定義し、ユーザーが上書きできるようにする）
 
@@ -292,6 +344,7 @@ view = {
 | `ExploreWithAiFocusWord` | 注目している単語 | オレンジ地に黒の太字（cterm の色も付ける） |
 | `ExploreWithAiAnnotation` | 解説 | 緑系のイタリック。`background` に合わせて明るさを変える（`ExploreWithAiFocusLineAuto` と同じやり方で、内部用のグループにリンクする） |
 | `ExploreWithAiAnnotationSign` | 解説の先頭の目印（`▍`） | `DiagnosticInfo` にリンク |
+| `ExploreWithAiExp1` 〜 `ExploreWithAiExp5` | 展開した行の背景。深さごと | `Normal` の `bg` から、深さごとに少しずつずらした色。`Normal` に `bg` がなければ `CursorLine` にリンク |
 
 カラースキームを切り替えても消えないように、`ColorScheme` と `OptionSet background` の autocmd で定義し直す（カラースキームを指定していないと、`background` を変えても `ColorScheme` は発火しない）。`ExploreWithAiFocusLine` の色もここで計算し直す。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
 
@@ -310,6 +363,7 @@ state = {
   annotations = {},      -- id -> { buf, extmark_id, text, position }
   next_annotation = 1,   -- 次の解説の id
   hidden = false,        -- 解説を隠しているか
+  view = nil,            -- 展開ビュー（なければ nil）。形は「展開ビュー」を参照
   drawn = {},            -- buf -> 最後に描いたときの条件（changedtick・本文の幅など）。描き直すかどうかの判断に使う
 }
 ```

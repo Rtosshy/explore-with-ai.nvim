@@ -76,8 +76,12 @@ func Where(_, result map[string]any) string {
 	if word := str(result["word"]); word != "" {
 		text += fmt.Sprintf(" — cursor on %q", word)
 	}
-	return text + fmt.Sprintf("\nfocus: %s / annotations: %d / step depth: %d / view: none",
-		focusSummary(result), integer(result["annotations"]), integer(result["depth"]))
+	view := "none"
+	if v := object(result["view"]); v != nil {
+		view = fmt.Sprintf("[%d] (depth %d, %d open)", integer(v["id"]), integer(v["depth"]), integer(v["expansions"]))
+	}
+	return text + fmt.Sprintf("\nfocus: %s / annotations: %d / step depth: %d / view: %s",
+		focusSummary(result), integer(result["annotations"]), integer(result["depth"]), view)
 }
 
 func focusSummary(result map[string]any) string {
@@ -101,12 +105,16 @@ func Read(args, result map[string]any) string {
 		integer(result["total"]), codeExcerpt(result, integer(args["end"])))
 }
 
-func codeExcerpt(result map[string]any, end int) string {
+func numberedLines(result map[string]any) string {
 	var lines []string
 	for _, line := range list(result["lines"]) {
 		lines = append(lines, str(line))
 	}
-	text := Code(integer(result["start"]), lines)
+	return Code(integer(result["start"]), lines)
+}
+
+func codeExcerpt(result map[string]any, end int) string {
+	text := numberedLines(result)
 	if next := integer(result["next"]); next > 0 {
 		if end < next {
 			end = next + 499

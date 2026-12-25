@@ -58,6 +58,14 @@ func Error(code, message string) string {
 		return text + "\nhint: use nvim_read to inspect the code and nvim_open to navigate manually"
 	case "LSP_TIMEOUT":
 		return text + "\nhint: the language server may still be starting. Try again shortly."
+	case "NO_VIEW":
+		return text + "\nhint: use nvim_expand to open a view from a function call"
+	case "VIEW_OPEN":
+		return text + "\nhint: use nvim_close_view before retrying"
+	case "VIEW_STALE":
+		return text + "\nhint: use nvim_close_view and then nvim_expand to read the updated source"
+	case "NOT_EXPANDABLE":
+		return text + "\nhint: choose a function with a body or use nvim_step_in outside the view to inspect the definition"
 	case "STACK_EMPTY":
 		return text + "\nhint: there is nothing to return to. Use nvim_where to check your location."
 	case "SYMBOL_NOT_FOUND":
@@ -71,13 +79,19 @@ func Error(code, message string) string {
 func NextHint(tool string) string {
 	switch tool {
 	case "nvim_where":
+		return "next: in a view use nvim_view_rows, otherwise use nvim_focus or nvim_read"
+	case "nvim_close_view":
 		return "next: use nvim_focus to highlight lines or nvim_read to inspect the code"
 	case "nvim_read":
 		return "next: use nvim_open to show the file or nvim_focus to highlight lines in the reading window"
 	case "nvim_open", "nvim_focus":
 		return "next: use nvim_annotate to explain the code in 3 to 5 lines of plain text"
 	case "nvim_annotate":
-		return "next: use nvim_step_in to follow a call or nvim_references to see who calls a function"
+		return "next: use nvim_step_in or nvim_expand to follow a call, or nvim_references to see who calls a function"
+	case "nvim_expand", "nvim_collapse":
+		return "next: use nvim_view_rows to inspect the tree or nvim_close_view to return"
+	case "nvim_view_rows":
+		return "next: use nvim_expand to follow a call, nvim_collapse to fold a branch or nvim_close_view to return"
 	case "nvim_step_in":
 		return "next: use nvim_annotate to explain, nvim_step_in to go deeper or nvim_step_out to return"
 	case "nvim_step_out":

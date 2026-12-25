@@ -195,6 +195,10 @@ proj2:  nvim ◀──── MCP ── Claude Code
 | `WINDOW_FIXED` | 対象のウィンドウに `winfixbuf` が付いていて、別のファイルを表示できない | そのウィンドウを閉じるか、`winfixbuf` を外すようユーザーに頼む |
 | `NO_LSP` | バッファに LSP クライアントがない | `nvim_read` と `nvim_open` で代わりに進める |
 | `NO_DEFINITION` | 定義が見つからない | |
+| `NOT_EXPANDABLE` | 定義が関数でないか、本体がない（展開できない） | |
+| `NO_VIEW` | 展開ビューが開いていない | |
+| `VIEW_OPEN` | 展開ビューを開いている間は使えない操作 | |
+| `VIEW_STALE` | ビューを開いた後に、元のコードが編集された | |
 | `AMBIGUOUS` | 定義の候補が複数ある（`data.candidates` 付き） | 候補から 1 つ選んで `nvim_open` する |
 | `LSP_TIMEOUT` | LSP の応答がタイムアウトした | 少し待ってから再試行する |
 | `STACK_EMPTY` | `step_out` できる履歴がない | |
