@@ -21,7 +21,9 @@ local builtin = vim.tbl_filter(function(path)
 end, vim.opt.runtimepath:get())
 
 vim.opt.runtimepath = vim.list_extend({ root, mini_test }, builtin)
-vim.opt.packpath = ""
+-- Neovim loads its own netrw from here. Without it, startup reports an error,
+-- and quitting after an error takes a second.
+vim.opt.packpath = vim.env.VIMRUNTIME
 
 -- Point stdpath("state") at a fresh directory so tests never touch the real
 -- registry files (the registry writes there from setup()).

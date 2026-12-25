@@ -305,7 +305,7 @@ view = {
 state = {
   win = nil,             -- AI が操作するウィンドウ
   stack = {},            -- step_in の履歴: { buf, path, mark, topline, view, positions, focus = { { first, last, words } } }。位置は extmark の id、positions はその控え
-  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } }, lines, history }。lines は行のハイライトの extmark の id、history は undo で範囲を戻すための控え
+  current = nil,         -- 現在のフォーカス: { buf, ranges = { { start, end, words } }, lines, undo_state, saved }。lines は行のハイライトの extmark の id、saved は undo の番号（changenr()）ごとの範囲の控え
   focus_attached = {},   -- buf -> 編集の通知を受け取っているか
   annotations = {},      -- id -> { buf, extmark_id, text, position }
   next_annotation = 1,   -- 次の解説の id
