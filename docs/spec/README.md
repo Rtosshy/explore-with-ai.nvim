@@ -192,6 +192,7 @@ proj2:  nvim ◀──── MCP ── Claude Code
 | `INVALID_ARGS` | 引数が不正 | どの引数が問題かを示す |
 | `FILE_NOT_FOUND` | ファイルがない | |
 | `SYMBOL_NOT_FOUND` | 指定範囲に `symbol` が見つからない | `nvim_read` で範囲を確認する |
+| `WINDOW_FIXED` | 対象のウィンドウに `winfixbuf` が付いていて、別のファイルを表示できない | そのウィンドウを閉じるか、`winfixbuf` を外すようユーザーに頼む |
 | `NO_LSP` | バッファに LSP クライアントがない | `nvim_read` と `nvim_open` で代わりに進める |
 | `NO_DEFINITION` | 定義が見つからない | |
 | `AMBIGUOUS` | 定義の候補が複数ある（`data.candidates` 付き） | 候補から 1 つ選んで `nvim_open` する |

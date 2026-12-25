@@ -7,6 +7,7 @@ local errors = require("explore_with_ai.errors")
 local nav = require("explore_with_ai.core.nav")
 local stack = require("explore_with_ai.core.stack")
 local state = require("explore_with_ai.state")
+local text = require("explore_with_ai.core.text")
 
 local function optional(value)
   if value ~= vim.NIL then
@@ -112,11 +113,12 @@ end
 local function position(win)
   local buf = nvim.nvim_win_get_buf(win)
   local cursor = nvim.nvim_win_get_cursor(win)
+  local symbol = nav.enclosing_function(buf, cursor[1], cursor[2])
   return {
     file = filename(buf),
     line = cursor[1],
     col = cursor[2] + 1,
-    symbol = nav.enclosing_function(buf, cursor[1], cursor[2]),
+    symbol = symbol and text.utf8(symbol),
   }
 end
 
@@ -127,8 +129,13 @@ local function current_focus()
     return nil
   end
   local ranges = {}
-  for i, range in ipairs(current.ranges) do
-    ranges[i] = { start = range.start, ["end"] = range["end"] }
+  local focus = require("explore_with_ai.core.focus")
+  for i in ipairs(current.ranges) do
+    ranges[i] = focus.range_at(current.buf, i)
+    if not ranges[i] then
+      state.current = nil
+      return nil
+    end
   end
   return { file = filename(current.buf), ranges = ranges }
 end
@@ -158,7 +165,7 @@ function M.get_location(params)
     -- expand() raises E348 on an empty line.
     local ok, word = pcall(vim.fn.expand, "<cword>")
     if ok and word ~= "" then
-      return word
+      return text.utf8(word)
     end
   end)
   result.focus = current_focus()
@@ -176,10 +183,6 @@ local function read_file(path)
   local lines = nav.file_lines(path)
   if not lines then
     unreadable(path)
-  end
-  -- An empty buffer still has one addressable line.
-  if #lines == 0 then
-    lines[1] = ""
   end
   return lines
 end
@@ -215,6 +218,11 @@ function M.read_range(params)
       or vim.list_slice(lines, first, finish),
     next = finish < last and finish + 1 or nil,
   }
+  if buf then
+    for i, line in ipairs(result.lines) do
+      result.lines[i] = text.utf8(line)
+    end
+  end
   state.win = win
   return result
 end
@@ -265,7 +273,6 @@ end
 local function apply(win, ranges)
   local result = assert(require("explore_with_ai.core.focus").apply(win, ranges))
   local buf = nvim.nvim_win_get_buf(win)
-  state.current = { buf = buf, ranges = result.ranges }
   state.win = win
   return { file = filename(buf), ranges = result.ranges }
 end
@@ -279,7 +286,6 @@ end
 
 local function drop_focus()
   require("explore_with_ai.core.focus").clear()
-  state.current = nil
 end
 
 local function clear(win)
@@ -303,6 +309,17 @@ local function settle_disk_change(buf)
     buffer = buf,
     callback = function()
       vim.v.fcs_choice = ""
+      if vim.v.fcs_reason == "conflict" then
+        local file = vim.fs.basename(nvim.nvim_buf_get_name(buf))
+        vim.schedule(function()
+          local text = file .. " changed on disk. Kept unsaved changes."
+          -- A message that needs a second line would make Neovim wait for Enter.
+          if vim.fn.strdisplaywidth(text) > vim.v.echospace then
+            text = vim.fn.strcharpart("A file changed on disk.", 0, vim.v.echospace)
+          end
+          vim.notify(text, vim.log.levels.WARN)
+        end)
+      end
     end,
   })
   -- An error from a user's autocmd does not matter here: the buffer stays usable.
@@ -346,6 +363,20 @@ local function show_buffer(buf, restoring)
   -- A user's autocmd can raise after the buffer is shown, so judge by the outcome.
   if nvim.nvim_get_current_buf() ~= buf or not nvim.nvim_buf_is_loaded(buf) then
     error(ok and "Neovim did not show buffer " .. buf or err, 0)
+  end
+end
+
+-- Refuse before anything is loaded or changed.
+local function check_pinned(win, buf)
+  local shown = nvim.nvim_win_get_buf(win)
+  if shown ~= buf and vim.wo[win].winfixbuf then
+    local file = filename(shown)
+    errors.raise(
+      "WINDOW_FIXED",
+      ("Window is pinned to %s. Close that window or unset 'winfixbuf'."):format(
+        file ~= "" and file or "[No Name]"
+      )
+    )
   end
 end
 
@@ -403,6 +434,7 @@ function M.open(params)
     check_symbol("symbol", symbol)
   end
   local win = target()
+  check_pinned(win, nav.loaded_buffer(path))
   local buf, lines, total = prepare(path, line)
   local col
   if symbol then
@@ -507,6 +539,7 @@ function M.step_in(params, deadline)
     )
   end
   local dest = items[1]
+  check_pinned(win, nav.loaded_buffer(dest.path))
   local target_buf = prepare(dest.path, dest.line)
   -- request_sync processes events while waiting.
   if nvim.nvim_win_get_buf(win) ~= buf or nvim.nvim_buf_get_changedtick(buf) ~= tick then
@@ -580,6 +613,7 @@ function M.step_out(params)
       unreadable(frame.path)
     end
   end
+  check_pinned(win, buf)
   if buf then
     settle_disk_change(buf)
   end
@@ -588,7 +622,6 @@ function M.step_out(params)
   local view, ranges = stack.restore(frame, buf, win)
   if #ranges > 0 then
     require("explore_with_ai.core.focus").draw(buf, ranges)
-    state.current = { buf = buf, ranges = ranges }
   else
     drop_focus()
   end

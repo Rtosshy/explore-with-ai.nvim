@@ -522,6 +522,7 @@ local function failed_step(setup)
     function screen()
       local snap=snapshot()
       snap.jumps=nil
+      snap.state.focus_attached=nil
       for _,mark in ipairs(snap.marks) do mark[1]=0 end
       return snap
     end

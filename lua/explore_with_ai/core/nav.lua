@@ -184,12 +184,12 @@ end
 ---@param path string
 ---@return string[]?
 function M.file_lines(path)
-  if M.readable(path) then
-    local ok, lines = pcall(vim.fn.readfile, path)
-    if ok then
-      return lines
-    end
+  local file = M.readable(path) and io.open(path, "rb")
+  local bytes = file and file:read("*a")
+  if file then
+    file:close()
   end
+  return bytes and require("explore_with_ai.core.text").lines(bytes) or nil
 end
 
 ---@class explore_with_ai.core.nav.Location
@@ -235,7 +235,7 @@ local function read_locations(items, encoding)
         or lines[line]
         or ""
       item.col = vim.str_byteindex(text, encoding, item.col, false)
-      texts[item] = text
+      texts[item] = require("explore_with_ai.core.text").utf8(text)
     end
   end
   return texts

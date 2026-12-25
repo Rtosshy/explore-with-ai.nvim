@@ -569,4 +569,275 @@ T["open centers a line just below the window"] = function()
   eq(offset <= 1, true)
 end
 
+T["get_location tracks overlapping ranges in request order"] = function()
+  child.lua([[
+    api.open({file=path})
+    api.focus({ranges={{start=2,["end"]=3},{start=1,["end"]=2},{start=2}}})
+    a.nvim_buf_set_lines(0,0,0,true,{"above"})
+  ]])
+  eq(child.lua_get("api.get_location({}).focus.ranges"), {
+    { start = 3, ["end"] = 4 },
+    { start = 2, ["end"] = 3 },
+    { start = 3, ["end"] = 3 },
+  })
+end
+
+T["get_location keeps the focus through replacement and undo"] = function()
+  child.lua("api.open({file=path,line=2})")
+  child.api.nvim_buf_set_lines(0, 1, 2, true, { "new" })
+  local expected = { { start = 2, ["end"] = 2 } }
+  eq(child.lua_get("api.get_location({}).focus.ranges"), expected)
+  child.cmd("undo")
+  eq(child.lua_get("api.get_location({}).focus.ranges"), expected)
+  eq(child.api.nvim_buf_get_lines(0, 1, 2, true), { "  return 1" })
+end
+
+T["get_location clamps the focus after a shorter reload"] = function()
+  child.lua([[
+    api.open({file=path,line=3})
+    vim.fn.writefile({"one","two"}, path)
+    vim.cmd("edit!")
+  ]])
+  eq(child.lua_get("api.get_location({}).focus.ranges"), { { start = 2, ["end"] = 2 } })
+  child.api.nvim_buf_set_lines(0, 0, 0, true, { "above" })
+  eq(child.lua_get("api.get_location({}).focus.ranges"), { { start = 3, ["end"] = 3 } })
+end
+
+T["get_location tracks the focus in a hidden buffer"] = function()
+  child.lua([[
+    api.open({file=path,line=3})
+    vim.cmd("enew")
+    a.nvim_buf_set_lines(state.current.buf,0,1,true,{})
+  ]])
+  eq(child.lua_get("api.get_location({}).focus.ranges"), { { start = 2, ["end"] = 2 } })
+end
+
+T["open reports the file pinned in the target window"] = function()
+  child.lua([[
+    api.open({file=path})
+    vim.wo.winfixbuf = true
+    vim.cmd("new")
+    vim.wo.winfixbuf = false
+    vim.fn.writefile({"another"}, path .. ".other")
+    err = rpc.dispatch("open",{file=path .. ".other"}).error
+  ]])
+  eq(child.lua_get("err.code"), "WINDOW_FIXED")
+  for _, part in ipairs({ child.lua_get("path"), "Close", "unset 'winfixbuf'" }) do
+    eq(child.lua_get("err.message:find(..., 1, true) ~= nil", { part }), true)
+  end
+end
+
+T["open rejects a switch before adding a buffer or changing focus"] = function()
+  child.lua([[
+    api.open({file=path,line=2})
+    vim.wo.winfixbuf = true
+    vim.fn.writefile({"another"}, path .. ".other")
+    before = snapshot()
+    rpc.dispatch("open",{file=path .. ".other"})
+  ]])
+  eq(child.lua_get("snapshot()"), child.lua_get("before"))
+  eq(child.lua_get([[vim.fn.bufnr(path .. ".other")]]), -1)
+end
+
+T["a pinned window rejects a switch before checking the other buffer on disk"] = function()
+  child.lua([[
+    vim.o.autoread = true
+    api.open({file=path})
+    other = a.nvim_get_current_buf()
+    vim.cmd("enew")
+    vim.wo.winfixbuf = true
+    vim.fn.writefile({"rewritten on disk"}, path)
+    err = rpc.dispatch("open",{file=path}).error
+  ]])
+  eq(child.lua_get("err.code"), "WINDOW_FIXED")
+  eq(child.lua_get("a.nvim_buf_get_lines(other,0,1,true)"), { "function sample()" })
+end
+
+T["a pinned window rejects a switch before reading the file"] = function()
+  child.lua("vim.wo.winfixbuf = true")
+  eq(child.lua_get([[rpc.dispatch("open",{file=path..".missing"}).error.code]]), "WINDOW_FIXED")
+end
+
+T["open can focus another line in the pinned buffer"] = function()
+  child.lua([[api.open({file=path}); vim.wo.winfixbuf=true]])
+  eq(child.lua_get("api.open({file=path,line=3}).line"), 3)
+end
+
+local capture_notifications = [[
+  notices = {}
+  vim.notify = function(message, level) table.insert(notices, {message,level}) end
+]]
+
+T["open schedules one warning per disk conflict"] = function()
+  child.lua(capture_notifications)
+  child.lua([[api.open({file=path}); a.nvim_set_current_line("unsaved")]])
+  child.lua(change_on_disk)
+  child.lua([[
+    api.open({file=path})
+    api.open({file=path})
+    immediate = #notices
+  ]])
+  eq(child.lua_get("immediate"), 0)
+  eq(child.lua_get("#notices"), 1)
+  eq(child.lua_get("notices[1][2] == vim.log.levels.WARN"), true)
+  eq(child.lua_get('notices[1][1]:find("changed on disk", 1, true) ~= nil'), true)
+end
+
+T["open does not warn for unsaved changes alone"] = function()
+  child.lua(capture_notifications)
+  child.lua([[api.open({file=path}); a.nvim_set_current_line("draft"); api.open({file=path})]])
+  eq(child.lua_get("#notices"), 0)
+end
+
+T["open does not warn for an unmodified buffer without autoread"] = function()
+  child.lua(capture_notifications)
+  child.lua("vim.o.autoread=false")
+  child.lua(change_on_disk)
+  child.lua("api.open({file=path})")
+  eq(child.lua_get("#notices"), 0)
+end
+
+T["a conflict notice with cmdheight=0 does not wait for Enter"] = function()
+  child.lua([[vim.o.cmdheight=0; api.open({file=path}); a.nvim_set_current_line("unsaved")]])
+  child.lua(change_on_disk)
+  child.lua_notify([[api.open({file=path})]])
+  vim.uv.sleep(100)
+  eq(child.api.nvim_get_mode().blocking, false)
+  eq(child.cmd_capture("messages"):find("changed on disk", 1, true) ~= nil, true)
+end
+
+T["a long file name in the notice does not make Neovim wait"] = function()
+  child.o.columns, child.o.lines = 60, 20
+  child.lua(
+    [[path = dir .. "/" .. ("long"):rep(20) .. ".lua"; vim.fn.writefile({"1","2","3"}, path)]]
+  )
+  child.lua([[api.open({file=path}); a.nvim_set_current_line("unsaved")]])
+  child.lua(change_on_disk)
+  child.lua_notify([[api.open({file=path})]])
+  vim.uv.sleep(100)
+  eq(child.api.nvim_get_mode().blocking, false)
+  eq(child.cmd_capture("messages"):find("changed on disk", 1, true) ~= nil, true)
+end
+
+T["read_range accepts CP932 characters with several byte sequences"] = function()
+  child.lua([[
+    vim.o.fileencodings = "ucs-bom,utf-8,cp932,latin1"
+    local f = io.open(path, "wb")
+    f:write("\250\74 \237\64 \135\144?\n")
+    f:close()
+    function read() return api.read_range({file=path,start=1,["end"]=1}).lines end
+    closed = read()
+    api.open({file=path})
+  ]])
+  eq(child.lua_get("closed"), child.lua_get("read()"))
+  eq(child.lua_get("vim.bo.fileencoding"), "cp932")
+end
+
+T["read_range keeps the carriage returns of mixed line endings"] = function()
+  child.lua([[
+    local f = io.open(path, "wb")
+    f:write("a\r\nb\n")
+    f:close()
+  ]])
+  eq(child.lua_get([[api.read_range({file=path,start=1,["end"]=2}).lines]]), { "a\r", "b" })
+end
+
+for _, encoding in ipairs({ "cp932", "euc-jp" }) do
+  T["read_range matches Neovim for " .. encoding] = function()
+    child.lua(
+      [[
+      local encoding = ...
+      vim.o.fileencodings = "ucs-bom,utf-8,default," .. encoding .. ",latin1"
+      vim.fn.writefile({"ASCII",vim.iconv("日本語","utf-8",encoding)}, path)
+      result = api.read_range({file=path,start=1,["end"]=2})
+    ]],
+      { encoding }
+    )
+    eq(child.lua_get("result.lines"), { "ASCII", "日本語" })
+    eq(child.lua_get("vim.fn.bufnr(path)"), -1)
+    child.lua("api.open({file=path})")
+    eq(child.lua_get("result.lines"), child.lua_get("a.nvim_buf_get_lines(0,0,-1,true)"))
+  end
+end
+
+local function read_bytes(encodings, bytes)
+  return child.lua(
+    [[
+    local encodings, bytes = ...
+    vim.o.fileencodings = encodings
+    local file = assert(io.open(path,"wb"))
+    file:write(bytes)
+    file:close()
+    return api.read_range({file=path,start=1,["end"]=5}).lines
+  ]],
+    { encodings, bytes }
+  )
+end
+
+T["read_range respects encoding order even for valid UTF-8"] = function()
+  eq(read_bytes("ucs-bom,latin1,utf-8", "é"), { "Ã©" })
+end
+
+T["read_range skips a lossy conversion"] = function()
+  eq(read_bytes("cp932,latin1", "\129"), { "\194\129" })
+end
+
+T["read_range decodes UTF-16 before splitting lines"] = function()
+  eq(read_bytes("ucs-bom,utf-8", "\255\254a\0\n\0b\0\n\0"), { "a", "b" })
+end
+
+T["read_range removes a UTF-8 BOM"] = function()
+  eq(read_bytes("ucs-bom,utf-8", "\239\187\191日本語"), { "日本語" })
+end
+
+for encoding, bytes in pairs({
+  ["utf-16le"] = "\255\254a\0\n\0",
+  ["utf-16be"] = "\254\255\0a\0\n",
+  ["utf-32le"] = "\255\254\0\0a\0\0\0\n\0\0\0",
+  ["utf-32be"] = "\0\0\254\255\0\0\0a\0\0\0\n",
+}) do
+  T["read_range strips a matching BOM for explicit " .. encoding] = function()
+    eq(read_bytes(encoding .. ",latin1", bytes), { "a" })
+  end
+end
+
+T["read_range preserves a final CR without LF"] = function()
+  eq(read_bytes("utf-8", "a\r\nb\r"), { "a", "b\r" })
+  child.lua("api.open({file=path})")
+  eq(child.lua_get([[api.read_range({start=1,["end"]=2}).lines]]), { "a", "b\r" })
+end
+
+for name, case in pairs({
+  surrogate = { "日本語\237\160\128ok", "日本語�ok" },
+  ["surrogate at the end"] = { "日本語\237\160\128", "日本語�" },
+  ["cut-off character"] = { "日本語\227\129", "日本語??" },
+  ["cut-off surrogate"] = { "日本語\237\160", "日本語??" },
+}) do
+  T["read_range replaces a " .. name .. " before and after opening"] = function()
+    local expected = { case[2] }
+    eq(read_bytes("utf-8,latin1", case[1]), expected)
+    child.lua("api.open({file=path})")
+    eq(child.lua_get([[api.read_range({file=path,start=1,["end"]=1}).lines]]), expected)
+  end
+end
+
+T["read_range sanitizes invalid bytes in an edited buffer"] = function()
+  child.lua([[a.nvim_set_current_line("a\255b\230x")]])
+  eq(child.lua_get([[api.read_range({start=1,["end"]=1}).lines]]), { "a�b�x" })
+end
+
+T["read_range accepts valid four-byte UTF-8"] = function()
+  eq(read_bytes("utf-8", "😀"), { "😀" })
+end
+
+for name, bytes in pairs({
+  overlong = "\192\128",
+  out_of_range = "\244\144\128\128",
+  bad_continuation = "\230ab",
+}) do
+  T["read_range falls back to latin1 for " .. name .. " UTF-8"] = function()
+    eq(read_bytes("utf-8", bytes), { vim.iconv(bytes, "latin1", "utf-8") })
+  end
+end
+
 return T
