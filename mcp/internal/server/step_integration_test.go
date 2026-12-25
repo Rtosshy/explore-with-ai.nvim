@@ -17,14 +17,7 @@ import (
 
 func startGoModule(t testing.TB) (*mcp.ClientSession, *nvimtest.Instance) {
 	t.Helper()
-	if _, err := exec.LookPath("gopls"); err != nil {
-		t.Skip("gopls not found in PATH")
-	}
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, content := range map[string]string{
+	return startGoFixture(t, 2, map[string]string{
 		"go.mod": "module example.com/steps\n\ngo 1.22\n",
 		"caller.go": `package steps
 func caller() {
@@ -49,8 +42,24 @@ func middle() int {
 }
 func leaf() int { return 42 }
 `,
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+	})
+}
+
+func startGoFixture(t testing.TB, callerLine int, files map[string]string) (*mcp.ClientSession, *nvimtest.Instance) {
+	t.Helper()
+	if _, err := exec.LookPath("gopls"); err != nil {
+		t.Skip("gopls not found in PATH")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,18 +70,19 @@ func leaf() int { return 42 }
 	conn := nvimconn.New()
 	t.Cleanup(func() { _ = conn.Close() })
 	cs := connect(t, conn)
-	if res, text := callTool(t, cs, "nvim_open", map[string]any{"file": filepath.Join(dir, "caller.go"), "line": 3}); res.IsError {
+	if res, text := callTool(t, cs, "nvim_open", map[string]any{"file": filepath.Join(dir, "caller.go"), "line": callerLine + 1}); res.IsError {
 		t.Fatal(text)
 	}
-	attachGopls(t, instance)
+	attachGopls(t, instance, callerLine)
 	return cs, instance
 }
 
-func attachGopls(t testing.TB, instance *nvimtest.Instance) {
+func attachGopls(t testing.TB, instance *nvimtest.Instance, functionLine int) {
 	t.Helper()
-	// Both files have a function name at the same ASCII position. Probe it
+	// Probe the function name immediately after "func "
 	// without moving the cursor or relying on the plugin's position conversion.
 	const start = `
+local line = ...
 local buf = vim.api.nvim_get_current_buf()
 vim.bo[buf].filetype = "go"
 local id = assert(vim.lsp.start({
@@ -91,7 +101,7 @@ local ok = vim.wait(20000, function()
   end
   pending = client:request("textDocument/definition", {
     textDocument = { uri = vim.uri_from_bufnr(buf) },
-    position = { line = 1, character = 5 },
+    position = { line = line - 1, character = 5 },
   }, function(err, result)
     ready = not err and type(result) == "table" and next(result) ~= nil
     pending = false
@@ -101,7 +111,7 @@ end, 100)
 return ok
 `
 	var ready bool
-	if err := instance.Nvim.ExecLua(start, &ready); err != nil {
+	if err := instance.Nvim.ExecLua(start, &ready, functionLine); err != nil {
 		t.Fatal(err)
 	}
 	if !ready {
@@ -126,7 +136,7 @@ func TestStepInAndBackWithGopls(t *testing.T) {
 		eval(t, instance, "return vim.fn.undotree().seq_last", 0)
 	}
 	check("nvim_step_in", map[string]any{"symbol": "middle"}, "callee.go:2", "depth 1", "2│func middle() int {", "3│\treturn leaf()")
-	attachGopls(t, instance)
+	attachGopls(t, instance, 2)
 	check("nvim_where", nil, "callee.go:2", "step depth: 1")
 	// Use a distinct range even if the Go parser is unavailable.
 	check("nvim_focus", map[string]any{"ranges": []any{map[string]any{"start": 3, "end": 4}}}, "3-4")
@@ -159,8 +169,8 @@ func TestReferencesWithGopls(t *testing.T) {
 	eval(t, instance, "return vim.fn.undotree().seq_last", 0)
 }
 
-func TestExpandedViewWithGopls(t *testing.T) {
-	cs, instance := startGoModule(t)
+func loadGoParser(t testing.TB, instance *nvimtest.Instance) {
+	t.Helper()
 	// --clean excludes the user's site directory. Load only the Go parser.
 	const parser = `
 if vim.treesitter.language.add("go") then return true end
@@ -175,8 +185,13 @@ return vim.treesitter.language.add("go", { path = path })
 	if !available {
 		t.Skip("Go tree-sitter parser not installed")
 	}
+}
+
+func viewChecker(t *testing.T, cs *mcp.ClientSession, instance *nvimtest.Instance) func(string, map[string]any, ...string) string {
+	t.Helper()
 	eval(t, instance, "vim.g.source_buf = vim.api.nvim_get_current_buf(); return vim.bo.modified", false)
-	check := func(tool string, args map[string]any, want ...string) string {
+	eval(t, instance, "return vim.fn.undotree().seq_last", 0)
+	return func(tool string, args map[string]any, want ...string) string {
 		t.Helper()
 		res, text := callTool(t, cs, tool, args)
 		if res.IsError {
@@ -191,6 +206,12 @@ return vim.treesitter.language.add("go", { path = path })
 		eval(t, instance, "return vim.api.nvim_buf_call(vim.g.source_buf, function() return vim.fn.undotree().seq_last end)", 0)
 		return text
 	}
+}
+
+func TestExpandedViewWithGopls(t *testing.T) {
+	cs, instance := startGoModule(t)
+	loadGoParser(t, instance)
+	check := viewChecker(t, cs, instance)
 	check("nvim_expand", map[string]any{"symbol": "first", "line": 6}, "expanded [1] first", "depth 1", "9│\tsecond()")
 	check("nvim_expand", map[string]any{"symbol": "second", "id": 1}, "expanded [2] second", "depth 2", "12│\tthird()")
 	check("nvim_expand", map[string]any{"symbol": "third", "id": 2}, "expanded [3] third", "depth 3", "15│\tprintln(42)")
@@ -204,4 +225,50 @@ return vim.treesitter.language.add("go", { path = path })
 	}
 	check("nvim_close_view", nil, "caller.go:3", "view: none")
 	eval(t, instance, "return vim.api.nvim_get_current_buf() == vim.g.source_buf", true)
+}
+
+func TestRecursiveExpansionWithGopls(t *testing.T) {
+	cs, instance := startGoFixture(t, 6, map[string]string{
+		"go.mod":             "module example.com/steps\n\ngo 1.22\n\nrequire example.com/ext v1.0.0\n",
+		"vendor/modules.txt": "# example.com/ext v1.0.0\n## explicit; go 1.22\nexample.com/ext\n",
+		"vendor/example.com/ext/x.go": `package ext
+func Value() int {
+	return 42
+}
+`,
+		"caller.go": `package steps
+import (
+	"errors"
+	"example.com/ext"
+)
+func caller() {
+	run()
+}
+func run() {
+	walk(1)
+	_ = errors.New("example")
+	_ = ext.Value()
+}
+func walk(n int) {
+	if n > 0 {
+		walk(n - 1)
+	}
+}
+`,
+	})
+	loadGoParser(t, instance)
+	check := viewChecker(t, cs, instance)
+	check("nvim_expand", map[string]any{"symbol": "run", "recursive": true})
+	rows := check("nvim_view_rows", nil, "] run  ", "] walk  ",
+		"││ \twalk(1)", "││ │ \t\twalk(n - 1)", "││ \t_ = errors.New(\"example\")", "││ \t_ = ext.Value()")
+	if strings.Count(rows, "┌─ [") != 2 {
+		t.Fatalf("expected only run and walk to expand once each: %s", rows)
+	}
+
+	check("nvim_close_view", nil)
+	check("nvim_expand", map[string]any{"symbol": "run", "recursive": true, "scope": "all"})
+	rows = check("nvim_view_rows", nil, "] walk  ", "] New  ", "errors.go:", "] Value  ", "vendor/example.com/ext/x.go:", "││ │ \treturn 42")
+	if strings.Count(rows, "] walk  ") != 1 {
+		t.Fatalf("recursive call expanded again: %s", rows)
+	}
 }
