@@ -1,11 +1,17 @@
 // Package server builds the explore-with-ai MCP server.
 //
-// Tools are registered here in later steps. The server holds no state of its
-// own: reading state lives inside Neovim (see docs/spec/README.md).
+// It translates each tool call into one call of the plugin. The server holds no
+// state of its own: reading state lives inside Neovim (see docs/spec/README.md).
 package server
 
 import (
+	"context"
+	"errors"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Rtosshy/explore-with-ai.nvim/mcp/internal/format"
+	"github.com/Rtosshy/explore-with-ai.nvim/mcp/internal/nvimconn"
 )
 
 // Name is the MCP server name reported to clients.
@@ -15,11 +21,66 @@ const Name = "explore-with-ai"
 // -ldflags "-X github.com/Rtosshy/explore-with-ai.nvim/mcp/internal/server.Version=...".
 var Version = "0.0.0-dev"
 
-// New returns an MCP server with no tools registered yet.
-func New() *mcp.Server {
-	return mcp.NewServer(&mcp.Implementation{
+const instructions = `Read code together with the user in the Neovim they are looking at right now.
+
+- These tools move the user's screen. They never edit files. Do not write explanations into the code as comments; explain in the chat.
+- Usual flow: nvim_where to see where the user is, nvim_read to study code without changing the screen, then nvim_open or nvim_focus to show the place you are about to explain.
+- Show the place first, then explain it. Move on in small steps.
+- nvim_focus works on the file on screen. Use nvim_open to switch files.
+- The user also moves the cursor and switches files. When unsure, check with nvim_where.
+- Line numbers are 1-based.`
+
+// Dispatcher calls a method of the plugin inside Neovim.
+type Dispatcher interface {
+	Dispatch(ctx context.Context, method string, params any) (any, error)
+}
+
+// New returns an MCP server whose tools call the plugin through d.
+func New(d Dispatcher) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{
 		Name:    Name,
 		Title:   "explore-with-ai.nvim",
 		Version: Version,
-	}, &mcp.ServerOptions{})
+	}, &mcp.ServerOptions{Instructions: instructions})
+	no := false
+	for _, t := range tools {
+		// The SDK checks the arguments against the schema before the handler runs.
+		mcp.AddTool(s, &mcp.Tool{
+			Name:        t.name,
+			Title:       t.title,
+			Description: t.description,
+			InputSchema: t.schema,
+			Annotations: &mcp.ToolAnnotations{
+				ReadOnlyHint:    t.readOnly,
+				DestructiveHint: &no,
+				OpenWorldHint:   &no,
+			},
+		}, handler(d, t))
+	}
+	return s
+}
+
+func handler(d Dispatcher, t tool) mcp.ToolHandlerFor[map[string]any, any] {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
+		result, err := d.Dispatch(ctx, t.method, args)
+		if err != nil {
+			return &mcp.CallToolResult{IsError: true, Content: text(errorText(err))}, nil, nil
+		}
+		fields, _ := result.(map[string]any)
+		return &mcp.CallToolResult{
+			Content: text(t.format(args, fields) + "\n" + format.NextHint(t.name)),
+		}, result, nil
+	}
+}
+
+func text(s string) []mcp.Content {
+	return []mcp.Content{&mcp.TextContent{Text: s}}
+}
+
+func errorText(err error) string {
+	var e *nvimconn.Error
+	if errors.As(err, &e) {
+		return format.Error(e.Code, e.Message+format.ErrorDetail(e.Code, e.Data))
+	}
+	return format.Error("INTERNAL", err.Error())
 }

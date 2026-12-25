@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Rtosshy/explore-with-ai.nvim/mcp/internal/nvimconn"
 	"github.com/Rtosshy/explore-with-ai.nvim/mcp/internal/server"
 )
 
@@ -26,7 +27,11 @@ func main() {
 	defer stop()
 
 	slog.Info("starting", "name", server.Name, "version", server.Version)
-	err := server.New().Run(ctx, &mcp.StdioTransport{})
+	conn := nvimconn.New()
+	err := server.New(conn).Run(ctx, &mcp.StdioTransport{})
+	if closeErr := conn.Close(); closeErr != nil {
+		slog.Debug("closing the Neovim connection", "error", closeErr)
+	}
 	if isNormalShutdown(err) {
 		slog.Info("stopped")
 		return

@@ -1,0 +1,99 @@
+package format
+
+import (
+	"math"
+	"strings"
+	"testing"
+)
+
+type fields = map[string]any
+
+func TestWhere(t *testing.T) {
+	const idle = "\nfocus: none / annotations: 0 / step depth: 0 / view: none"
+	for _, tt := range []struct {
+		name   string
+		result fields
+		want   string
+	}{
+		{"all", fields{
+			"file": "print.go", "line": int64(307), "symbol": "Println", "word": "Fprintln",
+			"annotations": int64(1), "depth": uint64(2),
+			"focus": fields{"file": "print.go", "ranges": []any{
+				fields{"start": int64(306), "end": int64(308)}, fields{"start": int64(320), "end": int64(320)},
+			}},
+		}, "print.go:307 (func Println) — cursor on \"Fprintln\"\nfocus: 306-308, 320 / annotations: 1 / step depth: 2 / view: none"},
+		{"unnamed", fields{"file": "", "line": int64(1)}, "[No Name]:1" + idle},
+		{"focus in another file", fields{
+			"file": "a.go", "line": int64(1),
+			"focus": fields{"file": "b.go", "ranges": []any{fields{"start": int64(2), "end": int64(2)}}},
+		}, "a.go:1\nfocus: b.go 2 / annotations: 0 / step depth: 0 / view: none"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Where(nil, tt.result); got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRead(t *testing.T) {
+	result := fields{"file": "a.go", "start": int64(9), "end": int64(10), "total": int64(20), "lines": []any{"a", "b"}}
+	const want = "a.go:9-10 of 20\n 9│a\n10│b"
+	if got := Read(nil, result); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	result["next"] = int64(11)
+	if got := Read(nil, result); got != want+"\ncut here: call nvim_read with start = 11 for the rest" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestOpen(t *testing.T) {
+	got := Open(nil, fields{"file": "a.go", "line": int64(3), "symbol": "main"})
+	if got != "opened a.go:3 (func main)" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestFocus(t *testing.T) {
+	args := fields{"ranges": []any{fields{"start": 1.0, "symbol": "x"}, fields{"start": 5.0}}}
+	result := fields{"file": "a.go", "ranges": []any{
+		fields{"start": int64(1), "end": int64(3), "words": []any{[]any{}, []any{}}},
+		fields{"start": int64(5), "end": int64(5), "words": []any{}},
+	}}
+	if got := Focus(args, result); got != `focused a.go: 1-3 ("x" ×2), 5` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestErrorDetail(t *testing.T) {
+	got := ErrorDetail("SYMBOL_NOT_FOUND", fields{"index": int64(2), "found": int64(1)})
+	if got != " (range 2 has 1 matches)" {
+		t.Fatalf("got %q", got)
+	}
+	for _, data := range []any{nil, "x", fields{}} {
+		if got := ErrorDetail("SYMBOL_NOT_FOUND", data); got != "" {
+			t.Fatalf("got %q for %v", got, data)
+		}
+	}
+}
+
+func TestFormattersAcceptOddResults(t *testing.T) {
+	odd := []any{nil, "x", true, -1.5, math.MaxFloat64, uint64(math.MaxUint64), []any{nil, 1}, fields{"start": "x"}}
+	for name, render := range map[string]func(_, _ map[string]any) string{
+		"where": Where, "read": Read, "open": Open, "focus": Focus,
+	} {
+		for _, value := range odd {
+			result := fields{}
+			for _, key := range []string{"file", "line", "symbol", "word", "focus", "ranges", "lines", "start", "end", "next", "total"} {
+				result[key] = value
+			}
+			if got := render(result, result); strings.TrimSpace(got) == "" {
+				t.Errorf("%s returned nothing for %v", name, value)
+			}
+		}
+		if got := render(nil, nil); strings.TrimSpace(got) == "" {
+			t.Errorf("%s returned nothing for nil", name)
+		}
+	}
+}
