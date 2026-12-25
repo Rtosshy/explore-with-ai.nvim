@@ -5,6 +5,7 @@
 ---@field buf integer
 ---@field ranges explore_with_ai.core.focus.AppliedRange[]
 ---@field lines integer[] line highlight IDs
+---@field history { first: integer, old: integer, new: integer, ranges: table[] }[] line changes, to undo
 ---@field pending? boolean
 
 ---@class explore_with_ai.state
