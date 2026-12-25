@@ -229,22 +229,69 @@ T["open records the previous location in the jumplist"] = function()
   )
 end
 
-T["a file with a leftover swap opens read-only"] = function()
+T["a file with a leftover swap opens read-only without asking"] = function()
+  -- Another process, as Neovim ignores a swap file of its own.
   child.lua([[
-    vim.o.directory = dir
+    swaps = dir .. "/swap"
+    vim.fn.mkdir(swaps)
+    local script = dir .. "/leave_swap.lua"
+    vim.fn.writefile({
+      "vim.o.directory, vim.o.updatecount, vim.o.swapfile = arg[1], 200, true",
+      "vim.cmd.edit(vim.fn.fnameescape(arg[2]))",
+      "vim.api.nvim_set_current_line('recoverable')",
+      "vim.cmd('silent preserve')",
+      "local swap = vim.fn.swapname('')",
+      "local data = vim.fn.readfile(swap, 'b')",
+      "vim.cmd('bwipeout!')",
+      "vim.fn.writefile(data, swap, 'b')",
+    }, script)
+    vim.system({vim.v.progpath, "--headless", "--clean", "-l", script, swaps, path}):wait()
+    left = #vim.fn.readdir(swaps)
+    vim.o.directory = swaps
     vim.o.updatecount = 200
     vim.o.swapfile = true
-    vim.cmd("edit " .. vim.fn.fnameescape(path))
-    a.nvim_set_current_line("recoverable")
-    vim.cmd("silent preserve")
-    local swap = vim.fn.swapname("")
-    local data = vim.fn.readfile(swap, "b")
-    vim.cmd("bwipeout!")
-    vim.fn.writefile(data, swap, "b")
-    api.open({file=path})
+    function handlers() return #a.nvim_get_autocmds({event="SwapExists"}) end
+    before = handlers()
+    result = rpc.dispatch("open", {file=path})
   ]])
+  eq(child.lua_get("left"), 1)
+  eq(child.lua_get("result.ok"), true)
   eq(child.lua_get("vim.bo.readonly"), true)
   eq(child.lua_get("a.nvim_get_current_line()"), "function sample()")
+  eq(child.lua_get("handlers() == before"), true)
+end
+
+T["open lets the user's autocmds set up the window"] = function()
+  child.lua([[
+    a.nvim_create_autocmd("BufReadPost", {
+      callback = function() vim.cmd("setlocal nowrap | normal! 3G") end,
+    })
+    api.get_location({})
+    vim.cmd("new")
+    api.open({file=path})
+  ]])
+  eq(child.lua_get("vim.wo[original].wrap"), false)
+  eq(child.lua_get("a.nvim_win_get_cursor(original)[1]"), 3)
+end
+
+T["open finds a new file that is not saved yet"] = function()
+  child.lua([[
+    name = dir .. "/new.lua"
+    vim.cmd("edit " .. name)
+    a.nvim_set_current_line("draft")
+    vim.cmd("hide enew")
+  ]])
+  eq(child.lua_get("api.open({file=name,line=1}).file"), child.lua_get("name"))
+  eq(child.lua_get("a.nvim_get_current_line()"), "draft")
+end
+
+T["open lets an unmodified buffer follow its bufhidden"] = function()
+  child.lua([[
+    old = a.nvim_get_current_buf()
+    vim.bo.bufhidden = "wipe"
+    api.open({file=path})
+  ]])
+  eq(child.lua_get("a.nvim_buf_is_valid(old)"), false)
 end
 
 T["focus returns word positions but get_location only exposes ranges"] = function()

@@ -143,6 +143,16 @@ local function check_file(path)
   end
 end
 
+local function read_file(path)
+  check_file(path)
+  local lines = vim.fn.readfile(path)
+  -- An empty buffer still has one addressable line.
+  if #lines == 0 then
+    lines[1] = ""
+  end
+  return lines
+end
+
 -- bufnr() matches names as patterns, so it can return another file.
 local function loaded_buffer(path)
   local bufs = vim.tbl_filter(nvim.nvim_buf_is_loaded, nvim.nvim_list_bufs())
@@ -170,13 +180,7 @@ local function read_source(win, file)
   if buf then
     return buf
   end
-  check_file(path)
-  local lines = vim.fn.readfile(path)
-  -- An empty buffer still has one addressable line.
-  if #lines == 0 then
-    lines[1] = ""
-  end
-  return nil, lines, path
+  return nil, read_file(path), path
 end
 
 ---@param params table
@@ -277,30 +281,9 @@ local function settle_disk_change(buf)
   nvim.nvim_del_autocmd(id)
 end
 
-local function load_buffer(path)
-  check_file(path)
-  local buf = vim.fn.bufadd(path)
-  if nvim.nvim_buf_is_loaded(buf) then
-    settle_disk_change(buf)
-    return buf
-  end
-  local ok, err = pcall(vim.cmd, "silent call bufload(" .. buf .. ")")
-  -- A user's autocmd can raise after the file was read, so judge by the outcome.
-  if not nvim.nvim_buf_is_loaded(buf) then
-    errors.raise(
-      "FILE_NOT_FOUND",
-      "Cannot load " .. path .. ": " .. tostring(err),
-      { file = display(path) }
-    )
-  end
-  -- bufload() does not ask about a leftover swap file: it loads the file and
-  -- reports E325. Editing it could lose the changes kept in the swap file.
-  if not ok and tostring(err):find("E325:", 1, true) then
-    vim.bo[buf].readonly = true
-  end
-  return buf
-end
-
+-- Shows `buf` in the current window, loading it there if needed: a user's
+-- FileType and BufReadPost autocmds set window options and restore the cursor,
+-- which would be lost if the file were loaded anywhere else.
 local function show_buffer(buf)
   local old = nvim.nvim_get_current_buf()
   if old == buf then
@@ -308,20 +291,31 @@ local function show_buffer(buf)
     return
   end
 
-  -- :hide alone cannot override a destructive 'bufhidden' policy.
+  -- :hide alone cannot override a 'bufhidden' that would destroy unsaved text.
   local hidden = vim.bo[old].bufhidden
-  local protect = hidden ~= "" and hidden ~= "hide"
+  local protect = vim.bo[old].modified and hidden ~= "" and hidden ~= "hide"
   if protect then
     vim.bo[old].bufhidden = "hide"
   end
+  -- Neovim would ask about a leftover swap file. The event ignores
+  -- buffer-local autocmds. Keep a choice made by an earlier handler: Neovim's
+  -- own one covers a file that is open in another running Neovim.
+  local id = nvim.nvim_create_autocmd("SwapExists", {
+    callback = function()
+      if vim.v.swapchoice == "" then
+        vim.v.swapchoice = "o"
+      end
+    end,
+  })
   -- :buffer records the jump. :hide preserves edits even with 'nohidden'.
   local ok, err = pcall(vim.cmd, "silent hide buffer " .. buf)
+  nvim.nvim_del_autocmd(id)
   if protect and nvim.nvim_buf_is_valid(old) then
     vim.bo[old].bufhidden = hidden
   end
-  -- A user's autocmd can raise after the buffer is shown.
-  if not ok and nvim.nvim_get_current_buf() ~= buf then
-    error(err)
+  -- A user's autocmd can raise after the buffer is shown, so judge by the outcome.
+  if nvim.nvim_get_current_buf() ~= buf or not nvim.nvim_buf_is_loaded(buf) then
+    error(ok and "Neovim did not show buffer " .. buf or err, 0)
   end
 end
 
@@ -334,20 +328,31 @@ function M.open(params)
     integer("line", line)
   end
   local win = target()
-  local buf = load_buffer(path)
+  local buf = loaded_buffer(path)
+  local total
+  if buf then
+    settle_disk_change(buf)
+    total = nvim.nvim_buf_line_count(buf)
+  else
+    total = #read_file(path)
+    buf = vim.fn.bufadd(path)
+  end
   if line then
-    integer("line", line, nvim.nvim_buf_line_count(buf))
+    integer("line", line, total)
   end
   nvim.nvim_win_call(win, function()
     show_buffer(buf)
   end)
   vim.bo[buf].buflisted = true
   if line then
+    -- Autocmds may have changed the text while the file was loading.
+    line = math.min(line, nvim.nvim_buf_line_count(buf))
     -- Focus first: moving the cursor would scroll the line to the window's edge,
     -- and the focus leaves a visible line where it is.
     apply(win, { { start = line } })
     local text = nvim.nvim_buf_get_lines(buf, line - 1, line, true)[1]
     nvim.nvim_win_set_cursor(win, { line, (text:find("%S") or 1) - 1 })
+    vim.cmd.redraw()
   else
     clear(win)
   end
