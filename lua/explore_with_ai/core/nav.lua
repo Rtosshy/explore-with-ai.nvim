@@ -37,7 +37,11 @@ local function function_name(node)
   end
 end
 
-local function enclosing(buf, line, col)
+---@param buf integer
+---@param line integer 1-based
+---@param col integer 0-based byte offset
+---@return TSNode?
+function M.node_at(buf, line, col)
   local ok, parser = pcall(vim.treesitter.get_parser, buf)
   if not ok or not parser then
     return nil
@@ -48,7 +52,11 @@ local function enclosing(buf, line, col)
   if not tree then
     return nil
   end
-  local node = tree:root():named_descendant_for_range(line - 1, col, line - 1, col)
+  return tree:root():named_descendant_for_range(line - 1, col, line - 1, col)
+end
+
+local function enclosing(buf, line, col)
+  local node = M.node_at(buf, line, col)
   while node do
     if functions[node:type()] then
       local name = function_name(node)
@@ -109,15 +117,26 @@ function M.function_range(buf, line, col)
   return math.max(1, line - 15), math.min(vim.api.nvim_buf_line_count(buf), line + 15)
 end
 
---- Only a function definition can be expanded, never its enclosing declaration.
+--- Only accept a definition when the position is inside its name.
+---@param buf integer
+---@param line integer 1-based
+---@param col integer 0-based byte offset
+---@return TSNode?
+function M.function_at_name(buf, line, col)
+  local node, name = enclosing(buf, line, col)
+  if name and vim.treesitter.is_in_node_range(name, line - 1, col) then
+    return node
+  end
+end
+
 ---@param buf integer
 ---@param line integer
 ---@param col integer 0-based byte offset
 ---@return integer? first
 ---@return integer? last
 function M.function_body(buf, line, col)
-  local node, name = enclosing(buf, line, col)
-  if not name or not vim.treesitter.is_in_node_range(name, line - 1, col) then
+  local node = M.function_at_name(buf, line, col)
+  if not node then
     return nil
   end
   local body = node:field("body")[1]

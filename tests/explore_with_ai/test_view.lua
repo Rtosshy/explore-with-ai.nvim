@@ -346,7 +346,32 @@ T["the status column evaluates to the original line"] = function()
   eq(child.lua_get("a.nvim_eval_statusline(vim.wo.statuscolumn,{use_statuscol_lnum=3}).str"), "2 ")
 end
 
-T["only the first row carries the expansion header"] = function()
+T["a mapped argument appears only in the header"] = function()
+  child.lua([[
+    vim.fn.writefile({"function foo(value)", "  return value", "end"}, "target.lua")
+    result = expand()
+    page = api.view_rows({})
+    ns = a.nvim_create_namespace("explore_with_ai_view")
+    marks = a.nvim_buf_get_extmarks(0, ns, 0, -1, {details=true})
+  ]])
+  eq(
+    child.lua_get("marks[1][4].virt_lines[1][1][1]"),
+    "  ┌─ [1] foo(value = foo())  target.lua:1"
+  )
+  eq(child.lua_get("result.args == nil and page.expansions[1].args == nil"), true)
+  eq(child.lua_get("page.rows[3]"), { id = 1, line = 2, text = "  return value" })
+  eq(
+    child.lua_get("{history(caller), history(state.view.rows[3].buf)}"),
+    { { false, 0 }, { false, 0 } }
+  )
+end
+
+T["a zero-argument call shows empty parentheses"] = function()
+  child.lua([[expand({symbol="foo", line=2, occurrence=2})]])
+  eq(child.lua_get("state.view.rows[3].header"), "┌─ [1] foo()  target.lua:1")
+end
+
+T["an arity mismatch keeps a plain header on the first row only"] = function()
   child.lua([[
     expand()
     ns=a.nvim_create_namespace("explore_with_ai_view")
@@ -476,6 +501,29 @@ local function setup_call_graph()
       return defs[word_at(params)] or {}
     end
   ]])
+end
+
+T["a recursive header maps arguments from the parent body"] = function()
+  setup_call_graph()
+  child.lua([[
+    vim.fn.writefile({"function foo(value)", "  bar(value + 1)", "end"}, "target.lua")
+    vim.fn.writefile({"function bar(n) return n end"}, "other.lua")
+    defs.foo = loc("target.lua", 1, 9)
+    defs.bar = loc("other.lua", 1, 9)
+    expand({symbol="foo", line=2, recursive=true})
+    ns = a.nvim_create_namespace("explore_with_ai_view")
+    marks = a.nvim_buf_get_extmarks(0, ns, 0, -1, {details=true})
+  ]])
+  eq(
+    child.lua_get("marks[2][4].virt_lines[1][1][1]"),
+    "    ┌─ [2] bar(n = value + 1)  other.lua:1"
+  )
+  eq(
+    child.lua_get(
+      "{history(caller), history(state.view.rows[3].buf), history(state.view.rows[4].buf)}"
+    ),
+    { { false, 0 }, { false, 0 }, { false, 0 } }
+  )
 end
 
 T["recursive expansion skips direct recursion and expands other project calls"] = function()

@@ -69,7 +69,15 @@ local decl_keywords = {
   ["def"] = true,
 }
 
-local function callee_node(node)
+---@param node TSNode
+---@return boolean
+function M.is_call(node)
+  return call_nodes[node:type()] == true
+end
+
+---@param node TSNode
+---@return TSNode?
+function M.callee_node(node)
   local target = node:type() == "method_call_expression" and node:field("name")[1]
     or node:field("function")[1]
     or node:field("name")[1]
@@ -149,8 +157,8 @@ function M.calls(buf, first, last)
     if e_row < min_row or s_row > max_row then
       return
     end
-    if call_nodes[node:type()] then
-      local ident = callee_node(node)
+    if M.is_call(node) then
+      local ident = M.callee_node(node)
       if ident then
         local row, col, end_row = ident:range()
         if row == end_row and row >= min_row and row <= max_row then
@@ -334,7 +342,13 @@ function M.insert(view, index, col, exp, lines, indent, fold_lines)
       },
     }
   end
-  body[1].header = ("┌─ [%d] %s  %s:%d"):format(exp.id, exp.symbol, exp.file, exp.line)
+  body[1].header = ("┌─ [%d] %s%s  %s:%d"):format(
+    exp.id,
+    exp.symbol,
+    exp.args or "",
+    exp.file,
+    exp.line
+  )
   local rows = vim.list_slice(view.rows, 1, after)
   vim.list_extend(rows, body)
   vim.list_extend(rows, view.rows, after + 1)
