@@ -131,3 +131,50 @@ func ErrorDetail(code string, data any) string {
 	}
 	return fmt.Sprintf(" (range %d has %d matches)", integer(d["index"]), integer(d["found"]))
 }
+
+func visibilityNote(result map[string]any) string {
+	if hidden, _ := result["hidden"].(bool); hidden {
+		return "\nThe user has hidden annotations. They are not visible. Do not ask the user to look at them."
+	}
+	return ""
+}
+
+// Annotate renders the newly assigned ID and placement.
+func Annotate(_, result map[string]any) string {
+	return fmt.Sprintf("annotation %d added %s %s", integer(result["id"]), str(result["position"]), position(result)) + visibilityNote(result)
+}
+
+// AnnotationList keeps the order and original text supplied by Neovim.
+func AnnotationList(_, result map[string]any) string {
+	var entries []string
+	for _, item := range list(result["annotations"]) {
+		a := object(item)
+		entries = append(entries, fmt.Sprintf("annotation %d %s %s: %s", integer(a["id"]), str(a["position"]), position(a), str(a["text"])))
+	}
+	if len(entries) == 0 {
+		return "There are no annotations." + visibilityNote(result)
+	}
+	return strings.Join(entries, "\n") + visibilityNote(result)
+}
+
+// AnnotationUpdate confirms the ID from the request.
+func AnnotationUpdate(args, _ map[string]any) string {
+	return fmt.Sprintf("annotation %d updated", integer(args["id"]))
+}
+
+// AnnotationRemove confirms the ID from the request.
+func AnnotationRemove(args, _ map[string]any) string {
+	return fmt.Sprintf("annotation %d removed", integer(args["id"]))
+}
+
+// Clear describes the requested scope, which defaults to both.
+func Clear(args, _ map[string]any) string {
+	switch str(args["scope"]) {
+	case "focus":
+		return "cleared focus"
+	case "annotations":
+		return "cleared annotations"
+	default:
+		return "cleared focus and annotations"
+	}
+}

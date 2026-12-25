@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,7 +62,10 @@ func callTool(t testing.TB, cs *mcp.ClientSession, name string, args any) (*mcp.
 	return res, res.Content[0].(*mcp.TextContent).Text
 }
 
-var phaseOne = []string{"nvim_focus", "nvim_open", "nvim_read", "nvim_where"}
+var availableTools = []string{
+	"nvim_annotate", "nvim_annotation_list", "nvim_annotation_remove", "nvim_annotation_update",
+	"nvim_clear", "nvim_focus", "nvim_open", "nvim_read", "nvim_where",
+}
 
 func TestListTools(t *testing.T) {
 	f := &fakeDispatcher{}
@@ -73,7 +77,7 @@ func TestListTools(t *testing.T) {
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
 		a := tool.Annotations
-		readOnly := tool.Name == "nvim_where" || tool.Name == "nvim_read"
+		readOnly := tool.Name == "nvim_where" || tool.Name == "nvim_read" || tool.Name == "nvim_annotation_list"
 		if a.ReadOnlyHint != readOnly || a.DestructiveHint == nil || *a.DestructiveHint || a.OpenWorldHint == nil || *a.OpenWorldHint {
 			t.Errorf("%s has wrong annotations", tool.Name)
 		}
@@ -81,7 +85,7 @@ func TestListTools(t *testing.T) {
 			t.Errorf("%s lacks a title or description", tool.Name)
 		}
 	}
-	if !reflect.DeepEqual(names, phaseOne) {
+	if !reflect.DeepEqual(names, availableTools) {
 		t.Fatalf("tools = %v", names)
 	}
 	if len(f.calls) != 0 {
@@ -91,13 +95,13 @@ func TestListTools(t *testing.T) {
 
 func TestInstructionsNameExactlyTheTools(t *testing.T) {
 	got := connect(t, &fakeDispatcher{}).InitializeResult().Instructions
-	for _, name := range phaseOne {
+	for _, name := range availableTools {
 		if !strings.Contains(got, name) {
 			t.Errorf("instructions do not mention %s", name)
 		}
 	}
 	for _, name := range regexp.MustCompile(`nvim_\w+`).FindAllString(got, -1) {
-		if !strings.Contains(strings.Join(phaseOne, " "), name) {
+		if !slices.Contains(availableTools, name) {
 			t.Errorf("instructions mention %s", name)
 		}
 	}
@@ -116,6 +120,15 @@ func TestCallTool(t *testing.T) {
 		{"nvim_open", "open", object{"file": "a.go", "line": 2.0}, object{"file": "a.go", "line": int64(2), "col": int64(1)}, "opened a.go:2"},
 		{"nvim_focus", "focus", object{"ranges": []any{object{"start": 1.0, "symbol": "x"}}},
 			object{"file": "a.go", "ranges": []any{object{"start": int64(1), "end": int64(1), "words": []any{[]any{}}}}}, `focused a.go: 1 ("x" ×1)`},
+		{"nvim_annotate", "annotate", object{"line": 306.0, "text": "Write output.", "position": "below",
+			"focus": object{"ranges": []any{object{"start": 306.0, "end": 308.0, "symbol": "x", "occurrence": 2.0}}}},
+			object{"id": int64(3), "file": "print.go", "line": int64(306), "position": "below"}, "annotation 3 added below print.go:306"},
+		{"nvim_annotation_update", "update_annotation", object{"id": 3.0, "text": "New text"}, object{}, "annotation 3 updated"},
+		{"nvim_annotation_remove", "remove_annotation", object{"id": 3.0}, object{}, "annotation 3 removed"},
+		{"nvim_annotation_list", "list_annotations", object{}, object{"annotations": []any{
+			object{"id": int64(3), "file": "print.go", "line": int64(306), "position": "above", "text": "Write output."},
+		}}, "annotation 3 above print.go:306: Write output."},
+		{"nvim_clear", "clear", object{"scope": "annotations"}, object{}, "cleared annotations"},
 	} {
 		t.Run(tt.tool, func(t *testing.T) {
 			f := &fakeDispatcher{result: tt.result}
@@ -156,6 +169,16 @@ func TestInvalidArgumentsDoNotReachNeovim(t *testing.T) {
 		"no range":         {"nvim_focus", `{"ranges": []}`},
 		"empty symbol":     {"nvim_focus", `{"ranges": [{"start": 1, "symbol": ""}]}`},
 		"unknown field":    {"nvim_focus", `{"ranges": [{"start": 1, "column": 2}]}`},
+		"missing line":     {"nvim_annotate", `{"text":"x"}`},
+		"missing text":     {"nvim_annotate", `{"line":1}`},
+		"blank text":       {"nvim_annotate", `{"line":1,"text":"  "}`},
+		"invalid position": {"nvim_annotate", `{"line":1,"text":"x","position":"left"}`},
+		"invalid focus":    {"nvim_annotate", `{"line":1,"text":"x","focus":{"ranges":[]}}`},
+		"empty update":     {"nvim_annotation_update", `{"id":1,"text":""}`},
+		"missing id":       {"nvim_annotation_update", `{"text":"x"}`},
+		"zero id":          {"nvim_annotation_remove", `{"id":0}`},
+		"list argument":    {"nvim_annotation_list", `{"id":1}`},
+		"invalid scope":    {"nvim_clear", `{"scope":"buffer"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeDispatcher{}
