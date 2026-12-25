@@ -70,7 +70,8 @@ local function absolute(file)
   end
   -- normalize() drops "dir/.." without looking whether dir is a symlink.
   if ("/" .. file .. "/"):find("/../", 1, true) then
-    file = vim.uv.fs_realpath(vim.fn.fnamemodify(file, ":p")) or file
+    file = vim.fn.fnamemodify(file, ":p")
+    return vim.uv.fs_realpath(file) or file
   end
   return vim.fs.normalize(file, { expand_env = false })
 end
@@ -166,14 +167,17 @@ local function loaded_buffer(path)
     end
   end
   -- Neovim uses one buffer per file, whatever the name: a symlink or a hard link.
-  local function identity(name)
-    local stat = vim.uv.fs_stat(name)
-    return stat and stat.dev .. ":" .. stat.ino or vim.fn.resolve(name)
+  local stat = vim.uv.fs_stat(path)
+  local function same_file(name)
+    local other = vim.uv.fs_stat(name)
+    if stat and other then
+      return stat.dev == other.dev and stat.ino == other.ino
+    end
+    return not stat and not other and vim.fn.resolve(name) == vim.fn.resolve(path)
   end
-  local wanted = identity(path)
   for _, buf in ipairs(bufs) do
     local name = nvim.nvim_buf_get_name(buf)
-    if name ~= "" and identity(name) == wanted then
+    if name ~= "" and same_file(name) then
       return buf
     end
   end
