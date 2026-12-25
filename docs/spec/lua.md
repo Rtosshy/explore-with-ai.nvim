@@ -166,6 +166,11 @@ lua/explore_with_ai/
    - **`virt_lines` は自動で折り返されない**（200 文字の解説も画面上は 1 行のままで、はみ出た部分は表示されない）。そのため Lua 側で分割する。
    - `width = nvim_win_get_width(win) - textoff`。`textoff` は `vim.fn.getwininfo(win)[1].textoff`（行番号列と sign 列の幅）。
    - 幅の計算は `vim.fn.strdisplaywidth` を使う。日本語は 1 文字で 2 マス使う。
+   - `layout.wrap(text, width)` は行のリストを返す。決まりは次のとおり。
+     - 改行（`\n`。`\r\n` も同じ）でまず分け、空の行は空の行のまま残す。
+     - 幅に収まらない行は、収まる範囲の最後の空白で折り返し、折り返した所の空白は捨てる。空白がなければ文字の間で切る。日本語の文字の前後は、空白がなくても折り返してよい。
+     - 結合文字や絵文字の組は途中で切らない。1 文字だけで幅を超えるときは、その 1 文字を 1 行にする。
+     - 行の先頭の空白（箇条書きの字下げなど）は残す。字下げの後に 1 文字も入らない幅なら、字下げを捨てる。タブは空白 4 つに置き換える（仮想行ではタブの幅が決まらないため）。
 2. 対象行のインデント（`vim.fn.indent(line)`）ぶん空白を先頭に入れ、先頭に `▍` などの目印を付ける。
 3. `nvim_buf_set_extmark(buf, ns_annot, line-1, 0, { virt_lines = ..., virt_lines_above = (position == "above"), id = ... })`
 4. `state.annotations[id] = { buf, line, text, position }` を保存する。元のテキストを持っておき、幅が変わったら折り返しをやり直す。
