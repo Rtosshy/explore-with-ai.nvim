@@ -5,66 +5,110 @@ local M = {}
 local api = vim.api
 local state = require("explore_with_ai.state")
 local view = require("explore_with_ai.core.view")
-local errors = require("explore_with_ai.errors")
 
-local function map(buf, lhs, action)
-  vim.keymap.set("n", lhs, function()
-    local ok, err = pcall(action, require("explore_with_ai.api"))
-    if not ok then
-      vim.notify(
-        "explore-with-ai: " .. (type(err) == "table" and err.message or tostring(err)),
-        vim.log.levels.ERROR
-      )
-    end
-  end, { buffer = buf, silent = true })
+local function run(action)
+  local ok, err = pcall(action, require("explore_with_ai.api"))
+  if not ok then
+    vim.notify(
+      "explore-with-ai: " .. (type(err) == "table" and err.message or tostring(err)),
+      vim.log.levels.ERROR
+    )
+  end
 end
 
-local function expand_at_cursor(plugin, recursive)
-  local cursor = api.nvim_win_get_cursor(0)
-  local row = state.view.rows[cursor[1]]
-  if row and row.folded then
-    local next_view = view.unfold(state.view, cursor[1])
-    view.draw(next_view)
-    state.view = next_view
-    api.nvim_win_set_cursor(0, { cursor[1], 0 })
-    vim.cmd.redraw()
+---@param recursive? boolean
+function M.expand(recursive)
+  run(function(plugin)
+    plugin.expand_at_cursor(recursive)
+  end)
+end
+
+local function show_which_key()
+  local show = require("which-key").show
+  if type(show) ~= "function" then
+    return false
+  end
+  show({ global = false })
+  return true
+end
+
+local function help(maps)
+  local ok, shown = pcall(show_which_key)
+  if ok and shown then
     return
   end
-  local word = vim.fn.expand("<cword>")
-  local matches = require("explore_with_ai.core.focus").find_symbol({ row.text }, 1, word)
-  for i, m in ipairs(matches or {}) do
-    if m[2] <= cursor[2] and cursor[2] < m[3] then
-      return plugin.expand({
-        symbol = word,
-        line = row.lnum,
-        id = view.id(row),
-        occurrence = i,
-        recursive = recursive,
-      })
+
+  local lines, width = {}, 0
+  for _, map in ipairs(maps) do
+    local line = ("  %-5s %s  "):format(map.lhs, map.desc)
+    lines[#lines + 1] = line
+    width = math.max(width, #line)
+  end
+  local buf = api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  api.nvim_buf_set_lines(buf, 0, -1, true, lines)
+  vim.bo[buf].modifiable = false
+  width = math.min(width, math.max(1, vim.o.columns - 2))
+  local height = math.min(#lines, math.max(1, vim.o.lines - 4))
+  local win = api.nvim_open_win(buf, true, {
+    relative = "editor",
+    row = math.floor((vim.o.lines - height - 2) / 2),
+    col = math.floor((vim.o.columns - width - 2) / 2),
+    width = width,
+    height = height,
+    style = "minimal",
+    border = "rounded",
+  })
+  vim.wo[win].winfixbuf = true
+  local function close()
+    if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+      api.nvim_win_close(win, true)
     end
   end
-  errors.raise("SYMBOL_NOT_FOUND", "No word under the cursor")
+  for _, lhs in ipairs({ "q", "<Esc>", "g?" }) do
+    vim.keymap.set("n", lhs, close, { buffer = buf, silent = true, desc = "Close help" })
+  end
+  api.nvim_create_autocmd("WinLeave", {
+    group = api.nvim_create_augroup("explore_with_ai_view_help", { clear = true }),
+    buffer = buf,
+    once = true,
+    callback = vim.schedule_wrap(close),
+  })
 end
 
 local function mappings(buf)
-  map(buf, "ze", expand_at_cursor)
-  map(buf, "zE", function(plugin)
-    expand_at_cursor(plugin, true)
+  local maps = {}
+  local function add(lhs, desc, action)
+    maps[#maps + 1] = { lhs = lhs, desc = desc, action = action }
+  end
+  local function expand(plugin)
+    plugin.expand_at_cursor()
+  end
+  add("ze", "Expand the call or unfold hidden lines", expand)
+  add("<CR>", "Expand the call or unfold hidden lines", expand)
+  add("zE", "Expand calls recursively", function(plugin)
+    plugin.expand_at_cursor(true)
   end)
-  map(buf, "<CR>", expand_at_cursor)
-  map(buf, "zc", function(plugin)
-    plugin.collapse({ id = view.id(state.view.rows[vim.fn.line(".")]) })
+  add("zc", "Close the innermost expansion", function(plugin)
+    plugin.collapse_at_cursor()
   end)
-  map(buf, "q", function(plugin)
-    plugin.close_view()
+  add("q", "Close the view", function(plugin)
+    plugin.close_at_cursor()
   end)
-  map(buf, "gd", function(plugin)
+  add("gd", "Go to the definition", function(plugin)
     plugin.jump_from_view()
   end)
-  map(buf, "gs", function(plugin)
-    local at = plugin.get_location({})
-    vim.notify(("%s:%d (depth %d)"):format(at.file, at.line, at.view.depth))
+  add("gs", "Show the source file, line and depth", function(plugin)
+    vim.notify(plugin.source_at_cursor())
   end)
+  add("g?", "Show view keys", function()
+    help(maps)
+  end)
+  for _, map in ipairs(maps) do
+    vim.keymap.set("n", map.lhs, function()
+      run(map.action)
+    end, { buffer = buf, silent = true, desc = map.desc })
+  end
 end
 
 ---@param win integer
@@ -90,19 +134,35 @@ function M.restore(win, saved)
   end)
 end
 
+---@param v explore_with_ai.core.view.View
+---@return integer?
+function M.track(v)
+  local win = v.win
+  if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= v.buf then
+    local wins = vim.fn.win_findbuf(v.buf)
+    local current = api.nvim_get_current_win()
+    win = vim.list_contains(wins, current) and current or wins[1]
+    if not win then
+      return nil
+    end
+    if state.view and state.view.buf == v.buf then
+      state.win = win
+      state.view.win = win
+    end
+    v.win = win
+  end
+  return win
+end
+
 ---@param win integer
 ---@return boolean
 local function can_close_win(win)
   if not api.nvim_win_is_valid(win) then
     return false
   end
-  local normal = 0
-  for _, w in ipairs(api.nvim_tabpage_list_wins(api.nvim_win_get_tabpage(win))) do
-    if api.nvim_win_get_config(w).relative == "" then
-      normal = normal + 1
-      if normal > 1 then
-        return true
-      end
+  for _, w in ipairs(api.nvim_list_wins()) do
+    if w ~= win and api.nvim_win_get_config(w).relative == "" then
+      return true
     end
   end
   return false
@@ -135,7 +195,7 @@ end
 
 --- Do not let a failed BufEnter wipe the only copy of the view.
 ---@param win integer
----@param show fun(buf: integer)
+---@param show fun(buf: integer, restoring?: boolean)
 ---@param buf integer
 local function switch(win, show, buf)
   local saved = M.capture(win)
@@ -157,7 +217,7 @@ local function switch(win, show, buf)
     and api.nvim_buf_is_loaded(buf)
   if not shown and api.nvim_win_is_valid(win) and api.nvim_buf_is_loaded(old) then
     api.nvim_win_call(win, function()
-      vim.cmd("noautocmd hide buffer " .. old)
+      show(old, true)
       M.restore(win, saved)
     end)
   end
@@ -169,6 +229,18 @@ local function switch(win, show, buf)
   end
 end
 
+-- An autocmd can redirect the split. Even a non-forced close can
+-- discard that buffer's contents when bufhidden is set to wipe.
+local function can_rollback_split(win, buf)
+  if not win or not can_close_win(win) then
+    return false
+  end
+  local shown = api.nvim_win_get_buf(win)
+  local options = vim.bo[shown]
+  return shown == buf
+    or (not options.modified and (options.bufhidden == "" or options.bufhidden == "hide"))
+end
+
 ---@param v explore_with_ai.core.view.View
 ---@param buf integer
 local function open_split(v, buf)
@@ -176,6 +248,8 @@ local function open_split(v, buf)
   local current = api.nvim_get_current_win()
   local enter = current == origin_win
   local tab = api.nvim_win_get_tabpage(origin_win)
+  -- Closing a failed split can equalize previously uneven windows.
+  local sizes = enter and vim.fn.winrestcmd()
   local existing = {}
   for _, w in ipairs(api.nvim_tabpage_list_wins(tab)) do
     existing[w] = true
@@ -205,8 +279,11 @@ local function open_split(v, buf)
   if api.nvim_win_is_valid(current) and current ~= api.nvim_get_current_win() then
     api.nvim_set_current_win(current)
   end
-  if win and can_close_win(win) then
-    api.nvim_win_close(win, true)
+  if can_rollback_split(win, buf) then
+    api.nvim_win_close(win, false)
+    if sizes and api.nvim_get_current_tabpage() == tab and vim.fn.winrestcmd() ~= sizes then
+      vim.cmd(sizes)
+    end
   end
   if api.nvim_win_is_valid(origin_win) then
     M.restore(origin_win, v.origin)
@@ -214,13 +291,77 @@ local function open_split(v, buf)
   error(ok and "Target window changed" or res, 0)
 end
 
+---@package
+---@param base string
+---@param taken table<string, boolean>
+---@return string
+function M._available_name(base, taken)
+  local name, suffix = base, 2
+  while taken[name] do
+    name = base .. "#" .. suffix
+    suffix = suffix + 1
+  end
+  return name
+end
+
+local function name_buffer(v)
+  local label = v.origin.name
+  if not label or label == "" or label:find("[\r\n]") then
+    label = vim.fn.fnamemodify(v.origin.path, ":t") .. ":" .. v.rows[1].lnum
+  end
+  local taken = {}
+  for _, buf in ipairs(api.nvim_list_bufs()) do
+    taken[api.nvim_buf_get_name(buf)] = true
+  end
+  local name = M._available_name("ewai://" .. label, taken)
+  api.nvim_buf_call(v.buf, function()
+    vim.cmd.file({
+      args = { name },
+      magic = { file = false, bar = false },
+      mods = { noautocmd = true, keepalt = true, silent = true },
+    })
+  end)
+end
+
+local function configure_window(win)
+  vim.wo[win][0].foldenable = false
+  vim.wo[win][0].statuscolumn = "%=%{v:lua.require'explore_with_ai.api'.view_statuscolumn()}"
+end
+
+-- :edit detaches the highlighter on BufUnload and clears syntax groups
+-- without clearing the syntax option. Reapply the original mode on every read.
+local function highlight(v)
+  if v.origin.language then
+    vim.treesitter.start(v.buf, v.origin.language)
+  else
+    vim.bo[v.buf].syntax = v.origin.syntax
+  end
+end
+
+---@param buf integer
+function M.reload(buf)
+  local v = state.view
+  if not v or v.buf ~= buf then
+    return
+  end
+  vim.bo[buf].buflisted = false
+  view.draw(v)
+  highlight(v)
+  M.track(v)
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    configure_window(win)
+  end
+end
+
 ---@param v explore_with_ai.core.view.View
----@param show fun(buf: integer)
+---@param show fun(buf: integer, restoring?: boolean)
 function M.create(v, show)
   local buf = api.nvim_create_buf(false, true)
   local current = api.nvim_get_current_win()
   v.buf = buf
   local ok, err = pcall(function()
+    -- A failed rename must not prevent opening an unnamed view.
+    pcall(name_buffer, v)
     vim.bo[buf].bufhidden = "wipe"
     vim.bo[buf].undolevels = -1
     vim.bo[buf].tabstop = vim.bo[v.origin.buf].tabstop
@@ -230,10 +371,11 @@ function M.create(v, show)
       vim.cmd.setlocal({ args = { "filetype=" .. ft }, mods = { noautocmd = true } })
     end)
     if vim.treesitter.highlighter.active[v.origin.buf] then
-      vim.treesitter.start(buf, vim.treesitter.language.get_lang(ft))
+      v.origin.language = vim.treesitter.language.get_lang(ft)
     else
-      vim.bo[buf].syntax = vim.bo[v.origin.buf].syntax
+      v.origin.syntax = vim.bo[v.origin.buf].syntax
     end
+    highlight(v)
     require("explore_with_ai").setup_view(buf)
     mappings(buf)
     view.draw(v)
@@ -245,8 +387,10 @@ function M.create(v, show)
     for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
       vim.lsp.buf_detach_client(buf, client.id)
     end
-    vim.wo[v.win][0].foldenable = false
-    vim.wo[v.win][0].statuscolumn = "%=%{v:lua.require'explore_with_ai.api'.view_statuscolumn()}"
+    if not M.track(v) then
+      error("Target window changed")
+    end
+    configure_window(v.win)
   end)
   if not ok then
     if v.layout == "split" then
@@ -254,7 +398,7 @@ function M.create(v, show)
         if api.nvim_win_is_valid(current) and current ~= api.nvim_get_current_win() then
           api.nvim_set_current_win(current)
         end
-        if can_close_win(v.win) then
+        if M.track(v) and can_close_win(v.win) then
           api.nvim_win_close(v.win, true)
         end
         if api.nvim_win_is_valid(v.origin.win) then
@@ -275,27 +419,27 @@ function M.create(v, show)
 end
 
 ---@param v explore_with_ai.core.view.View
-function M.close_split(v)
+---@param replacing? boolean
+function M.close_split(v, replacing)
   local origin_win = v.origin.win
-  if origin_win and api.nvim_win_is_valid(origin_win) then
+  if not replacing and origin_win and api.nvim_win_is_valid(origin_win) then
     if api.nvim_get_current_win() ~= origin_win then
       api.nvim_set_current_win(origin_win)
     end
     state.win = origin_win
-  elseif state.win == v.win then
+  elseif not replacing and state.win == v.win then
     state.win = nil
   end
-  if can_close_win(v.win) then
+  if M.track(v) and can_close_win(v.win) then
     api.nvim_win_close(v.win, true)
   end
   if api.nvim_buf_is_valid(v.buf) then
     api.nvim_buf_delete(v.buf, { force = true })
   end
-  state.view = nil
 end
 
 ---@param v explore_with_ai.core.view.View
----@param show fun(buf: integer)
+---@param show fun(buf: integer, restoring?: boolean)
 ---@param buf integer
 ---@param dest_win? integer
 function M.leave(v, show, buf, dest_win)
@@ -306,14 +450,13 @@ function M.leave(v, show, buf, dest_win)
       api.nvim_set_current_win(target_win)
     end
     state.win = target_win
-    if can_close_win(v.win) then
+    if M.track(v) and can_close_win(v.win) then
       api.nvim_win_close(v.win, true)
     end
   end
   if api.nvim_buf_is_valid(v.buf) then
     api.nvim_buf_delete(v.buf, { force = true })
   end
-  state.view = nil
 end
 
 return M

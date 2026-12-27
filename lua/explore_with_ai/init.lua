@@ -17,9 +17,11 @@ local defaults = {
   ---@class explore_with_ai.Keymaps
   ---@field toggle_annotations? string|false
   ---@field clear? string|false
+  ---@field expand? string|false
   keymaps = {
     toggle_annotations = "<leader>ah",
     clear = "<leader>ac",
+    expand = "<leader>ae",
   },
   ---@class explore_with_ai.ViewConfig
   ---@field exclude_dirs? string[]
@@ -70,7 +72,17 @@ end
 ---@param buf integer
 function M.setup_view(buf)
   setup_highlights()
-  local group = vim.api.nvim_create_augroup("explore_with_ai_view", { clear = true })
+  -- A replacement and its predecessor coexist until the new split is ready.
+  local group = vim.api.nvim_create_augroup("explore_with_ai_view", { clear = false })
+  vim.api.nvim_clear_autocmds({ group = group, buffer = buf })
+  vim.api.nvim_create_autocmd("BufReadCmd", {
+    nested = true, -- Allow Syntax handlers to restore legacy highlighting.
+    group = group,
+    buffer = buf,
+    callback = function()
+      require("explore_with_ai.view_api").reload(buf)
+    end,
+  })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = group,
     buffer = buf,
@@ -142,7 +154,12 @@ local function setup_redraw()
   })
 end
 
+local function expand(opts)
+  require("explore_with_ai.view_api").expand(opts and opts.bang)
+end
+
 local actions = {
+  expand = { desc = "Expand the call under the cursor in a vertical split", run = expand },
   toggle_annotations = {
     desc = "Hide or show AI annotations",
     run = function()
@@ -188,6 +205,11 @@ function M.setup(opts)
   setup_highlights()
   setup_redraw()
   setup_keymaps(M.config.keymaps, opts and opts.keymaps or {})
+  vim.api.nvim_create_user_command(
+    "EwaiExpand",
+    expand,
+    { bang = true, desc = actions.expand.desc }
+  )
   require("explore_with_ai.core.registry").start()
 end
 

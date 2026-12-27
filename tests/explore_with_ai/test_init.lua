@@ -24,7 +24,7 @@ T["setup()"]["works without options"] = function()
   child.lua("M.setup()")
   eq(child.lua_get("M.config"), {
     lsp_timeout_ms = 5000,
-    keymaps = { toggle_annotations = "<leader>ah", clear = "<leader>ac" },
+    keymaps = { toggle_annotations = "<leader>ah", clear = "<leader>ac", expand = "<leader>ae" },
     view = { exclude_dirs = { "vendor", "node_modules", ".git" }, fold_lines = 30 },
   })
 end
@@ -85,6 +85,28 @@ T["setup()"]["recomputes the highlight groups after :colorscheme"] = function()
   eq(type(child.lua_get(line_bg)), "number")
   eq(child.lua_get(line_bg) ~= line_before, true)
   eq(child.lua_get(word_bg), word_before)
+end
+
+T["EwaiExpand is registered only by setup and survives disabled keys"] = function()
+  eq(child.fn.exists(":EwaiExpand"), 0)
+  child.lua("M.setup(); M.setup({keymaps=false})")
+  eq(child.fn.exists(":EwaiExpand"), 2)
+  eq(child.fn.maparg("<leader>ae", "n"), "")
+end
+
+T["expand respects existing mappings, explicit overrides and false"] = function()
+  child.lua([[
+    vim.keymap.set("n","<leader>ae","user")
+    M.setup()
+  ]])
+  eq(child.fn.maparg("<leader>ae", "n"), "user")
+  child.lua([[M.setup({keymaps={expand="<leader>ae"}})]])
+  eq(child.lua_get([[type(vim.fn.maparg("<leader>ae","n",false,true).desc)]]), "string")
+  child.lua([[M.setup({keymaps={expand="gX"}})]])
+  eq(child.fn.maparg("<leader>ae", "n"), "")
+  eq(child.lua_get([[type(vim.fn.maparg("gX","n",false,true).callback)]]), "function")
+  child.lua([[M.setup({keymaps={expand=false}})]])
+  eq(child.fn.maparg("gX", "n"), "")
 end
 
 return T

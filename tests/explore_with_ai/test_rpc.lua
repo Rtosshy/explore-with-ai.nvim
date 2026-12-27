@@ -101,4 +101,8 @@ T["get_location is available without setup"] = function()
   eq(child.lua_get([[rpc.dispatch("get_location", vim.NIL).result.line]]), 1)
 end
 
+T["cursor expansion is not an RPC method"] = function()
+  eq(child.lua_get([[rpc.dispatch("expand_at_cursor").error.data.arg]]), "method")
+end
+
 return T

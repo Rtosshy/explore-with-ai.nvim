@@ -14,8 +14,18 @@ local text = require("explore_with_ai.core.text")
 local view = require("explore_with_ai.core.view")
 local window = require("explore_with_ai.view_api")
 
+-- BufWipeout can be suppressed by :noautocmd or a non-nested autocmd.
+local function current_view()
+  local v = state.view
+  if v and (not nvim.nvim_buf_is_valid(v.buf) or not window.track(v)) then
+    M.forget_view(v.buf)
+    return nil
+  end
+  return v
+end
+
 local function guard_view()
-  if state.view then
+  if current_view() then
     errors.raise("VIEW_OPEN", "Close the expanded view first")
   end
 end
@@ -63,8 +73,20 @@ local function bounds(prefix, params, total, default_end)
   return first, last
 end
 
+local function active_view()
+  local v = current_view()
+  if not v then
+    errors.raise("NO_VIEW", "No expanded view is open")
+  end
+  return v
+end
+
 -- Commit the choice only after the operation succeeds.
 local function target()
+  local v = current_view()
+  if v then
+    return v.win
+  end
   if state.win and nvim.nvim_win_is_valid(state.win) then
     return state.win
   end
@@ -167,6 +189,11 @@ local function annotation_ids(buf)
   return ids
 end
 
+local function source_file(v, row)
+  local id = view.id(row)
+  return display(id == 0 and v.origin.path or v.expansions[id].path)
+end
+
 ---@param params table
 ---@return table
 function M.get_location(params)
@@ -178,7 +205,7 @@ function M.get_location(params)
     local row = v.rows[cursor[1]]
     local id = view.id(row)
     result = {
-      file = display(id == 0 and v.origin.path or v.expansions[id].path),
+      file = source_file(v, row),
       line = row.lnum,
       col = cursor[2] + 1,
       symbol = nvim.nvim_buf_is_loaded(row.buf)
@@ -873,23 +900,30 @@ function M.toggle_annotations()
   return state.hidden
 end
 
-local function active_view()
-  if not state.view then
-    errors.raise("NO_VIEW", "No expanded view is open")
+local function restore_target(v)
+  local previous = v.origin.previous_win
+  if previous and nvim.nvim_win_is_valid(previous) then
+    state.win = previous
+  elseif nvim.nvim_win_is_valid(v.origin.win) then
+    state.win = v.origin.win
+  elseif state.win and not nvim.nvim_win_is_valid(state.win) then
+    state.win = nil
   end
-  return state.view
 end
 
 ---@param buf integer
 function M.forget_view(buf)
   local v = state.view
-  if v and v.buf == buf then
-    if v.layout == "split" and state.win == v.win then
-      local origin_win = v.origin.win
-      state.win = origin_win and nvim.nvim_win_is_valid(origin_win) and origin_win or nil
-    end
-    state.view = nil
+  if not v or v.buf ~= buf then
+    return
   end
+  if v.origin.user then
+    restore_target(v)
+  elseif v.layout == "split" and state.win == v.win then
+    local origin_win = v.origin.win
+    state.win = nvim.nvim_win_is_valid(origin_win) and origin_win or nil
+  end
+  state.view = nil
 end
 
 ---@return string
@@ -956,9 +990,9 @@ local function load_body(dest, row, col)
     nvim.nvim_buf_get_lines(buf, first - 1, last, true)
 end
 
-local function root(line, layout)
-  local win = target()
+local function root(win, line, layout)
   local origin = window.capture(win)
+  origin.previous_win = state.win
   local ranges = not line
       and state.current
       and state.current.buf == origin.buf
@@ -966,8 +1000,10 @@ local function root(line, layout)
     or nil
   local base = line or (ranges and ranges[1].start) or origin.cursor[1]
   integer("line", base, nvim.nvim_buf_line_count(origin.buf))
-  local first, last =
-    nav.function_range(origin.buf, base, base == origin.cursor[1] and origin.cursor[2] or 0)
+  local col = base == origin.cursor[1] and origin.cursor[2] or 0
+  local first, last = nav.function_range(origin.buf, base, col)
+  local ok, name = pcall(nav.enclosing_function, origin.buf, base, col)
+  origin.name = ok and name or nil
   local rows =
     view.rows(origin.buf, first, nvim.nvim_buf_get_lines(origin.buf, first - 1, last, true))
   return {
@@ -992,10 +1028,12 @@ local NON_FATAL_EXPAND = {
 }
 
 local function check_target(v, row, initial_view)
-  local expected_view = initial_view ~= nil and initial_view or (v.buf and v or nil)
-  local expected_buf = initial_view and initial_view.buf or (v.buf or v.origin.buf)
+  -- During replacement the old view stays active while v describes the new source.
+  local expected_view = initial_view or (v.buf and v or nil)
+  local expected_buf = v.buf or v.origin.buf
   if
-    state.view ~= expected_view
+    current_view() ~= expected_view
+    or (v.buf and not window.track(v))
     or not nvim.nvim_win_is_valid(v.win)
     or nvim.nvim_win_get_buf(v.win) ~= expected_buf
   then
@@ -1057,10 +1095,57 @@ local function has_ancestor_def(v, path, dest_path, dest_line)
   return false
 end
 
----@param params table
----@param deadline? number Monotonic time in nanoseconds.
----@return table
-function M.expand(params, deadline)
+local function close(v, replacing)
+  if not window.track(v) then
+    M.forget_view(v.buf)
+    return
+  end
+  if window.can_close_split(v) then
+    window.close_split(v, replacing)
+    M.forget_view(v.buf)
+    return
+  end
+  local origin = v.origin
+  local buf = origin.buf
+  check_pinned(v.win)
+  if not nvim.nvim_buf_is_loaded(buf) then
+    if origin.path == "" then
+      unreadable(origin.path)
+    end
+    buf = prepare(origin.path) or vim.fn.bufadd(origin.path)
+  else
+    settle_disk_change(buf)
+  end
+  local win = window.track(v)
+  if not win then
+    errors.raise("NO_VIEW", "No expanded view is open")
+  end
+  window.leave(v, show_buffer, buf)
+  M.forget_view(v.buf)
+  window.restore(win, origin)
+end
+
+local function same_source(v, rows)
+  local index = 0
+  for _, row in ipairs(v.rows) do
+    if view.id(row) == 0 then
+      index = index + 1
+      local current = rows[index]
+      if
+        not current
+        or current.buf ~= row.buf
+        or current.lnum ~= row.lnum
+        or current.text ~= row.text
+      then
+        return false
+      end
+    end
+  end
+  return index == #rows
+end
+
+--- Only a user expanding from a source window can replace the active view.
+local function expand(params, deadline, source_win, view_win)
   check_symbol("symbol", params.symbol)
   local occurrence = integer("occurrence", default(params.occurrence, 1))
   local line, id = optional(params.line), optional(params.id)
@@ -1084,13 +1169,25 @@ function M.expand(params, deadline)
       invalid("id", "unknown expansion")
     end
   end
-  local initial_view = state.view
+  local initial_view = current_view()
   local v, ranges = initial_view, nil
-  if not v then
-    v, ranges = root(line, layout)
+  if source_win then
+    local candidate = root(source_win, line, layout)
+    if not v or not same_source(v, candidate.rows) then
+      v = candidate
+      v.origin.user = true
+      if initial_view then
+        v.origin.previous_win = initial_view.origin.previous_win
+      end
+    end
+  elseif not v then
+    v, ranges = root(target(), line, layout)
     if layout == "replace" then
       check_pinned(v.win)
     end
+  end
+  if v.buf then
+    v = active_view()
   end
   local index, col, found = view.find(v.rows, params.symbol, occurrence, line, id, ranges)
   if not index then
@@ -1201,19 +1298,72 @@ function M.expand(params, deadline)
       view.draw(v)
     else
       window.create(v, show_buffer)
+      if initial_view then
+        local ok, err = pcall(close, initial_view, true)
+        if not ok and nvim.nvim_buf_is_valid(initial_view.buf) then
+          window.close_split(v, true)
+          nvim.nvim_set_current_win(source_win)
+          window.restore(source_win, v.origin)
+          error(err, 0)
+        end
+      end
     end
-    state.view, state.win = v, v.win
+    state.view = v
   end
-  view.reveal(v, index, first, view.subtree_count(v, first, exp.id))
+  if changed or source_win then
+    state.win = v.win
+  end
+  if source_win and v.win ~= nvim.nvim_get_current_win() then
+    nvim.nvim_set_current_win(v.win)
+  end
+  view.reveal(v, index, first, view.subtree_count(v, first, exp.id), view_win)
   vim.cmd.redraw()
   return view.result(v, exp)
 end
 
 ---@param params table
+---@param deadline? number Monotonic time in nanoseconds.
 ---@return table
-function M.collapse(params)
-  local v = active_view()
-  local id = integer("id", params.id)
+function M.expand(params, deadline)
+  return expand(params, deadline)
+end
+
+--- User commands and local view mappings only. Never registered with RPC.
+---@param recursive? boolean
+function M.expand_at_cursor(recursive)
+  local win = nvim.nvim_get_current_win()
+  if nvim.nvim_win_get_config(win).relative ~= "" then
+    errors.raise("INVALID_ARGS", "Cannot expand in a floating window")
+  end
+  local cursor = nvim.nvim_win_get_cursor(win)
+  local v = current_view()
+  local row = v and v.buf == nvim.nvim_get_current_buf() and v.rows[cursor[1]]
+  if v and row and row.folded then
+    local next_view = view.unfold(v, cursor[1])
+    view.draw(next_view)
+    state.view = next_view
+    nvim.nvim_win_set_cursor(win, { cursor[1], 0 })
+    vim.cmd.redraw()
+    return
+  end
+  local ok, word = pcall(vim.fn.expand, "<cword>")
+  local occurrence = ok and view.occurrence(nvim.nvim_get_current_line(), word, cursor[2])
+  if not occurrence then
+    errors.raise("SYMBOL_NOT_FOUND", "No word under the cursor")
+  end
+  local params = {
+    symbol = word,
+    line = row and row.lnum or cursor[1],
+    id = row and view.id(row) or 0,
+    occurrence = occurrence,
+    recursive = recursive,
+    layout = "split",
+  }
+  expand(params, nil, not row and win or nil, row and win or nil)
+end
+
+local function collapse(v, id, win)
+  id = integer("id", id)
   local exp = v.expansions[id]
   if not exp then
     invalid("id", "unknown expansion")
@@ -1221,8 +1371,27 @@ function M.collapse(params)
   local next_view, closed, index = view.collapse(v, id)
   view.draw(next_view)
   state.view = next_view
-  move(v.win, index, exp.call.col)
+  move(win, index, exp.call.col)
   return { closed = closed, expansions = vim.tbl_count(next_view.expansions) }
+end
+
+---@param params table
+---@return table
+function M.collapse(params)
+  local v = active_view()
+  return collapse(v, params.id, v.win)
+end
+
+function M.collapse_at_cursor()
+  local v = active_view()
+  collapse(v, view.id(v.rows[vim.fn.line(".")]), nvim.nvim_get_current_win())
+end
+
+---@return string
+function M.source_at_cursor()
+  local v = active_view()
+  local row = v.rows[vim.fn.line(".")]
+  return ("%s:%d (depth %d)"):format(source_file(v, row), row.lnum, #row.path)
 end
 
 ---@param params table
@@ -1234,32 +1403,25 @@ end
 
 ---@return table
 function M.close_view()
-  local v = active_view()
-  if window.can_close_split(v) then
-    window.close_split(v)
-    vim.cmd.redraw()
-    return M.get_location({})
-  end
-  local origin = v.origin
-  local buf = origin.buf
-  check_pinned(v.win)
-  if not nvim.nvim_buf_is_loaded(buf) then
-    if origin.path == "" then
-      unreadable(origin.path)
-    end
-    buf = prepare(origin.path) or vim.fn.bufadd(origin.path)
-  else
-    settle_disk_change(buf)
-  end
-  window.leave(v, show_buffer, buf)
-  window.restore(v.win, origin)
+  close(active_view())
   vim.cmd.redraw()
   return M.get_location({})
 end
 
+-- Use a local window choice for mappings without redirecting subsequent RPCs.
+local function at_cursor(v)
+  return vim.tbl_extend("force", v, { win = nvim.nvim_get_current_win() })
+end
+
+function M.close_at_cursor()
+  close(at_cursor(active_view()))
+  vim.cmd.redraw()
+end
+
 --- Resolve before leaving so an ambiguous jump keeps the view intact.
 function M.jump_from_view()
-  local v = active_view()
+  local initial = active_view()
+  local v = at_cursor(initial)
   local cursor = nvim.nvim_win_get_cursor(v.win)
   local row = v.rows[cursor[1]]
   check_row(row)
@@ -1267,19 +1429,25 @@ function M.jump_from_view()
     return vim.fn.expand("<cword>")
   end)
   local dest = definition(row, cursor[2], word)
+  check_target(v, row, initial)
   local dest_win = window.jump_target(v)
   check_pinned(dest_win, nav.loaded_buffer(dest.path))
   local buf = prepare(dest.path, dest.line) or vim.fn.bufadd(dest.path)
-  check_target(v, row)
-  if not nvim.nvim_win_is_valid(dest_win) then
-    dest_win = window.jump_target(v)
+  check_target(v, row, initial)
+  local current_target = window.jump_target(v)
+  if dest_win ~= current_target then
+    dest_win = current_target
     check_pinned(dest_win, buf)
   end
   window.leave(v, show_buffer, buf, dest_win)
+  M.forget_view(v.buf)
   vim.bo[buf].buflisted = true
   local line = math.min(dest.line, nvim.nvim_buf_line_count(buf))
   apply(dest_win, { { start = line } })
   move(dest_win, line, dest.col)
+  if v.origin.user then
+    restore_target(v)
+  end
 end
 
 return M
