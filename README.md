@@ -58,12 +58,21 @@ claude plugin install explore-with-ai@explore-with-ai
 
 Claude shows one place and stops. Say "next" to go on, or ask about what you see.
 
-## Keys
+## Keys and commands
 
 | Key | Action |
 |---|---|
 | `<leader>ah` | Hide or show the explanations |
 | `<leader>ac` | Clear the explanations and highlights |
+| `<leader>ae` | Expand the call under the cursor in a vertical split |
+
+| Command | Action |
+|---|---|
+| `:EwaiExpand` | Same as `<leader>ae` |
+| `:EwaiExpand!` | Also expand nested calls within your project |
+
+Calls in the same source function share a view. Expanding from another function replaces it.
+Inside the view, the commands work like `ze` and `zE`.
 
 In the view with expanded calls:
 
@@ -75,6 +84,7 @@ In the view with expanded calls:
 | `gd` | Leave the view and go to the definition |
 | `gs` | Show the original file and line |
 | `q` | Leave the view |
+| `g?` | Show view keys with which-key.nvim if available. Close the built-in list with `q`, `<Esc>`, or `g?` |
 
 ## Configuration
 
@@ -88,6 +98,7 @@ require("explore_with_ai").setup({
   keymaps = {
     toggle_annotations = "<leader>ah",
     clear = "<leader>ac",
+    expand = "<leader>ae",
   },
   view = {
     -- Not treated as your project when expanding nested calls.

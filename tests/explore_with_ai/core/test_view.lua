@@ -197,4 +197,13 @@ T["the folded row is drawn as a comment"] = function()
   eq(child.lua_get("marks[1][4].hl_group"), "Comment")
 end
 
+T["occurrence counts whole symbols at byte offsets"] = function()
+  eq(child.lua_get([[view.occurrence("foo foobar あ foo()", "foo", 16)]]), 2)
+end
+
+T["occurrence excludes the end column and gaps"] = function()
+  eq(child.lua_get([[view.occurrence("foo foo", "foo", 3) == nil]]), true)
+  eq(child.lua_get([[view.occurrence("foo", "bar", 0) == nil]]), true)
+end
+
 return T

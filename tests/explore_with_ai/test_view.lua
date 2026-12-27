@@ -983,4 +983,904 @@ T["recursive expansion folds nested bodies"] = function()
   eq(child.lua_get("state.view.next_id"), 2)
 end
 
+local user = MiniTest.new_set({
+  hooks = {
+    pre_case = function()
+      child.lua([[
+        require("explore_with_ai").setup()
+        source = a.nvim_get_current_win()
+        function other_source()
+          vim.fn.writefile({"function next_fn()", "  foo()", "end"}, "next.lua")
+          vim.cmd("new next.lua")
+          a.nvim_win_set_cursor(0, {2, 2})
+          return a.nvim_get_current_win()
+        end
+      ]])
+    end,
+    post_case = function()
+      eq(child.lua_get("history(caller)"), { false, 0 })
+      child.lua([[
+        for _, name in ipairs({"target.lua","other.lua","next.lua"}) do
+          local buf = vim.fn.bufnr(dir.."/"..name)
+          if buf > 0 and a.nvim_buf_is_loaded(buf) then
+            assert(vim.deep_equal(history(buf), {false,0}), name)
+          end
+        end
+      ]])
+    end,
+  },
+})
+T["user expansion"] = user
+
+for label, action in pairs({ command = 'vim.cmd("EwaiExpand")', mapping = 'key("<leader>ae")' }) do
+  user[label .. " opens the second call beside the source"] = function()
+    child.lua([[a.nvim_win_set_cursor(0,{2,7})]])
+    child.lua(action)
+    eq(
+      child.lua_get([[{
+      vim.fn.winlayout()[1], #a.nvim_list_wins(), state.view.origin.win == source,
+      state.win == a.nvim_get_current_win(), state.view.layout, a.nvim_buf_get_name(0),
+      last.params.position.character, state.view.expansions[1].call.col
+    }]]),
+      { "row", 2, true, true, "split", "ewai://root", 6, 6 }
+    )
+  end
+end
+
+user["the current window wins over the AI target and focus"] = function()
+  child.lua([[
+    api.focus({ranges={{start=3}}})
+    vim.cmd("vsplit")
+    here = a.nvim_get_current_win()
+    a.nvim_win_set_cursor(0,{2,2})
+    vim.cmd("EwaiExpand")
+  ]])
+  eq(child.lua_get("{state.view.origin.win==here,state.view.expansions[1].call.lnum}"), { true, 2 })
+  child.lua([[key("q")]])
+  eq(child.lua_get("{state.win==source,a.nvim_get_current_win()==here}"), { true, true })
+end
+
+user["step_out after q only switches the AI window"] = function()
+  child.lua([[
+    api.step_in({symbol="foo",line=2})
+    here=other_source()
+    reading=a.nvim_get_current_buf()
+    vim.cmd("EwaiExpand")
+    key("q")
+    assert(state.win==source and a.nvim_get_current_win()==here)
+    api.step_out()
+  ]])
+  eq(
+    child.lua_get(
+      "{a.nvim_win_get_buf(source)==caller,a.nvim_win_get_buf(here)==reading,#state.stack}"
+    ),
+    { true, true, 0 }
+  )
+end
+
+for label, action in pairs({
+  close_view = "api.close_view()",
+  gd = [[a.nvim_win_set_cursor(0,{3,2}); key("gd")]],
+  leave = [[vim.cmd("enew")]],
+}) do
+  user[label .. " restores the AI target independently of the current window"] = function()
+    child.lua([[
+      api.get_location({})
+      here=other_source()
+      vim.cmd("EwaiExpand")
+      split=state.view.win
+    ]])
+    child.lua(action)
+    eq(
+      child.lua_get("{state.view==nil,state.win==source,a.nvim_win_get_buf(source)==caller}"),
+      { true, true, true }
+    )
+    eq(
+      child.lua_get("a.nvim_get_current_win()"),
+      child.lua_get(label == "leave" and "split" or "here")
+    )
+    if label == "gd" then
+      eq(child.lua_get("vim.fn.expand('%:t')"), "target.lua")
+    end
+  end
+end
+
+user["replacement inherits the original AI target"] = function()
+  child.lua([[
+    api.get_location({})
+    vim.cmd("split")
+    vim.cmd("EwaiExpand")
+    here=other_source()
+    vim.cmd("EwaiExpand")
+    assert(state.view.origin.win==here and state.win==state.view.win)
+    key("q")
+  ]])
+  eq(child.lua_get("{state.win==source,a.nvim_get_current_win()==here}"), { true, true })
+end
+
+user["a closed AI target falls back to the reading window"] = function()
+  child.lua([[
+    api.get_location({})
+    here=other_source()
+    vim.cmd("EwaiExpand")
+    a.nvim_win_close(source,false)
+    key("q")
+  ]])
+  eq(child.lua_get("{state.win==here,a.nvim_get_current_win()==here}"), { true, true })
+end
+
+user["the command unfolds a folded row"] = function()
+  fold_lines(1)
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    assert(state.view.rows[4].folded)
+    a.nvim_win_set_cursor(0,{4,0})
+    vim.cmd("EwaiExpand")
+  ]])
+  eq(
+    child.lua_get(
+      "{a.nvim_get_current_line(),state.view.rows[4].folded==nil,a.nvim_win_get_cursor(0)}"
+    ),
+    { "  bar()", true, { 4, 0 } }
+  )
+end
+
+user["bang expands recursively inside the view"] = function()
+  setup_call_graph()
+  child.lua([[
+    defs.foo=loc("target.lua",1,9)
+    defs.bar=loc("other.lua",1,9)
+    a.nvim_win_set_cursor(0,{3,2})
+    vim.cmd("EwaiExpand")
+    buf=state.view.buf
+    a.nvim_win_set_cursor(0,{2,2})
+    vim.cmd("EwaiExpand!")
+  ]])
+  eq(
+    child.lua_get(
+      "{state.view.buf==buf,state.view.expansions[3].parent,state.view.expansions[3].symbol}"
+    ),
+    { true, 2, "bar" }
+  )
+end
+
+user["bang recursively expands project calls"] = function()
+  setup_call_graph()
+  child.lua([[
+    defs.foo = loc("target.lua",1,9)
+    defs.bar = loc("other.lua",1,9)
+    vim.cmd("EwaiExpand!")
+  ]])
+  eq(
+    child.lua_get("{state.view.expansions[2].symbol,state.view.expansions[2].parent}"),
+    { "bar", 1 }
+  )
+end
+
+user["inside the view the command uses the row's original buffer"] = function()
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    a.nvim_win_set_cursor(0,{3,2})
+    vim.cmd("EwaiExpand")
+  ]])
+  eq(child.lua_get("{#a.nvim_list_wins(),state.view.expansions[2].parent}"), { 2, 1 })
+end
+
+user["another source call is added at depth zero even when line numbers overlap"] = function()
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    buf=state.view.buf
+    a.nvim_set_current_win(source)
+    a.nvim_win_set_cursor(0,{2,6})
+    vim.cmd("EwaiExpand")
+  ]])
+  eq(
+    child.lua_get([[{state.view.buf==buf, state.view.expansions[2].parent,
+    state.view.expansions[2].call.col, #a.nvim_list_wins()}]]),
+    { true, 0, 6, 2 }
+  )
+end
+
+user["another function in the same file replaces the split"] = function()
+  child.lua([[
+    vim.fn.writefile({"function first()", "  foo()", "end", "function second()", "  foo()", "end"}, "next.lua")
+    vim.cmd("edit next.lua")
+    a.nvim_win_set_cursor(0,{2,2})
+    vim.cmd("EwaiExpand")
+    old=state.view.buf
+    a.nvim_set_current_win(source)
+    a.nvim_win_set_cursor(0,{5,2})
+    vim.cmd("EwaiExpand")
+  ]])
+  eq(
+    child.lua_get("{a.nvim_buf_is_valid(old),a.nvim_buf_get_name(0),#a.nvim_list_wins()}"),
+    { false, "ewai://second", 2 }
+  )
+end
+
+for _, layout in ipairs({ "replace", "split" }) do
+  local function prepare_replacement()
+    child.lua(
+      [[
+      expand({symbol="foo",line=2,layout=...})
+      old=state.view
+      here=other_source()
+      before=snapshot()
+      wins=a.nvim_list_wins()
+      old_screen=a.nvim_win_call(old.win,vim.fn.winsaveview)
+    ]],
+      { layout }
+    )
+  end
+
+  user["replace a " .. layout .. " view from a third-party window"] = function()
+    prepare_replacement()
+    child.lua([[
+      a.nvim_create_autocmd("WinEnter",{callback=function()
+        if a.nvim_get_current_win()==source then entered=true end
+      end})
+      vim.cmd("EwaiExpand")
+    ]])
+    eq(
+      child.lua_get(
+        [[{entered==nil, a.nvim_buf_is_valid(old.buf), a.nvim_win_get_buf(source)==caller,
+      state.view.origin.win==here, a.nvim_buf_get_name(0),#a.nvim_list_wins()}]]
+      ),
+      { true, false, true, true, "ewai://next_fn", 3 }
+    )
+    child.lua([[key("q")]])
+    eq(child.lua_get("{state.win==here,a.nvim_get_current_win()==here}"), { true, true })
+  end
+
+  user[layout .. " survives a redirected replacement and keeps its autocmds"] = function()
+    prepare_replacement()
+    child.lua([[
+      if old.layout=="split" then
+        a.nvim_win_set_width(source,math.floor(vim.o.columns/3))
+        before=snapshot()
+        old_screen=a.nvim_win_call(old.win,vim.fn.winsaveview)
+      end
+      sizes=vim.fn.winrestcmd()
+      other=a.nvim_create_buf(true,true)
+      a.nvim_create_autocmd("BufEnter",{callback=function(ev)
+        if ev.buf~=old.buf and vim.bo.buftype=="nofile" then
+          vim.cmd("hide buffer "..other)
+          return true
+        end
+      end})
+      vim.cmd("EwaiExpand")
+    ]])
+    eq(
+      child.lua_get(
+        [[{notice[2]==vim.log.levels.ERROR,state.view==old,state.win==old.win,
+      a.nvim_get_current_win()==here,vim.deep_equal(wins,a.nvim_list_wins()),
+      vim.deep_equal(before,snapshot()),vim.deep_equal(old_screen,a.nvim_win_call(old.win,vim.fn.winsaveview))}]]
+      ),
+      { true, true, true, true, true, true, true }
+    )
+    child.lua([[
+      a.nvim_set_current_win(old.win)
+      assert(sizes==vim.fn.winrestcmd())
+      lines=a.nvim_buf_get_lines(0,0,-1,true)
+      vim.cmd("edit")
+      assert(vim.deep_equal(lines,a.nvim_buf_get_lines(0,0,-1,true)))
+      vim.cmd("enew")
+    ]])
+    eq(child.lua_get("state.view==nil"), true)
+  end
+
+  user[layout .. " can be replaced after closing the tracked window"] = function()
+    child.lua(
+      [[
+      expand({symbol="foo",line=2,layout=...})
+      old=state.view
+      vim.cmd("split")
+      duplicate=a.nvim_get_current_win()
+      a.nvim_win_close(old.win,false)
+      here=other_source()
+      vim.cmd("EwaiExpand")
+    ]],
+      { layout }
+    )
+    eq(
+      child.lua_get(
+        "{a.nvim_buf_is_valid(old.buf),state.view.origin.win==here,state.win==a.nvim_get_current_win(),a.nvim_buf_get_name(0)}"
+      ),
+      { false, true, true, "ewai://next_fn" }
+    )
+    eq(child.lua_get("a.nvim_win_is_valid(duplicate)"), layout == "replace")
+  end
+
+  user[layout .. " replacement preserves unsaved edits in the former view window"] = function()
+    child.lua(
+      [[
+      expand({symbol="foo",line=2,layout=...})
+      old=state.view
+      here=old.win
+      vim.cmd("split")
+      a.nvim_set_current_win(here)
+      vim.fn.writefile({"function work()", "  foo()", "end"}, "work.lua")
+      vim.cmd("edit work.lua")
+      work=a.nvim_get_current_buf()
+      vim.bo.bufhidden="wipe"
+      a.nvim_buf_set_lines(work,2,2,true,{"  -- unsaved"})
+      a.nvim_win_set_cursor(here,{2,2})
+      vim.wo[here][0].statuscolumn="TEST"
+      original=history(work)
+      vim.cmd("EwaiExpand")
+    ]],
+      { layout }
+    )
+    eq(
+      child.lua_get(
+        [[{a.nvim_win_get_buf(here)==work,vim.bo[work].modified,
+      vim.deep_equal(history(work),original),a.nvim_buf_get_lines(work,2,3,true)[1],
+      vim.wo[here][0].statuscolumn,a.nvim_buf_is_valid(old.buf),
+      state.view.origin.win==here,state.win==a.nvim_get_current_win(),a.nvim_buf_get_name(0)}]]
+      ),
+      { true, true, true, "  -- unsaved", "TEST", false, true, true, "ewai://work" }
+    )
+  end
+
+  for reason, result in pairs({ missing = "{}", body = 'loc("target.lua",2,2)' }) do
+    user[layout .. " survives failed lookup: " .. reason] = function()
+      prepare_replacement()
+      child.lua("answer=" .. result .. "; vim.cmd('EwaiExpand')")
+      eq(
+        child.lua_get([[{
+        notice[2]==vim.log.levels.ERROR, state.view==old, vim.deep_equal(before,snapshot()),
+        a.nvim_get_current_win()==here, vim.deep_equal(wins,a.nvim_list_wins()),
+        vim.deep_equal(old_screen,a.nvim_win_call(old.win,vim.fn.winsaveview))
+      }]]),
+        { true, true, true, true, true, true }
+      )
+    end
+  end
+end
+
+user["E36 leaves the old view and both windows intact"] = function()
+  child.lua([[
+    expand()
+    old=state.view
+    here=other_source()
+    vim.o.winwidth=math.floor(vim.o.columns/2)+1
+    vim.o.winminwidth=vim.o.winwidth
+    wins=a.nvim_list_wins()
+    before=snapshot()
+    screen=a.nvim_win_call(old.win,vim.fn.winsaveview)
+    vim.cmd("EwaiExpand")
+  ]])
+  eq(
+    child.lua_get([[{notice[1]:find("E36")~=nil,state.view==old,state.win==old.win,
+    a.nvim_get_current_win()==here,a.nvim_win_get_buf(old.win)==old.buf,
+    vim.deep_equal(wins,a.nvim_list_wins()),vim.deep_equal(before,snapshot()),
+    vim.deep_equal(screen,a.nvim_win_call(old.win,vim.fn.winsaveview))}]]),
+    { true, true, true, true, true, true, true, true }
+  )
+end
+
+for label, edit in pairs({
+  ["a different function at the same lines"] = [[a.nvim_buf_set_lines(caller,0,1,true,{"function changed()"})]],
+  ["an edit away from the call"] = [[a.nvim_buf_set_lines(caller,2,3,true,{"  bar(1)"})]],
+  ["a longer function"] = [[a.nvim_buf_set_lines(caller,3,3,true,{"  bar()"})]],
+  ["a shifted function"] = [[a.nvim_buf_set_lines(caller,0,0,true,{"-- shifted"}); line=3]],
+}) do
+  T[label .. " replaces the view"] = function()
+    child.lua([[
+      require("explore_with_ai").setup()
+      source=a.nvim_get_current_win()
+      vim.cmd("EwaiExpand")
+      old=state.view.buf
+      a.nvim_set_current_win(source)
+      line=2
+    ]])
+    child.lua(edit)
+    child.lua([[
+      a.nvim_win_set_cursor(0,{line,6})
+      before=history(caller)
+      vim.cmd("EwaiExpand")
+      local rows={}
+      for _,row in ipairs(state.view.rows) do
+        if #row.path==0 then rows[#rows+1]=row.text end
+      end
+      assert(vim.deep_equal(rows,a.nvim_buf_get_lines(caller,line-2,-1,true)))
+    ]])
+    eq(
+      child.lua_get(
+        "{a.nvim_buf_is_valid(old),state.view.expansions[1].call.col,state.view.rows[1].lnum==line-1,vim.deep_equal(history(caller),before)}"
+      ),
+      { false, 6, true, true }
+    )
+  end
+end
+
+for label, action in pairs({
+  collapse = [[api.collapse({id=1}); assert(a.nvim_win_get_cursor(dup)[1]==2)]],
+  expand = [[api.expand({symbol="foo",id=1}); assert(state.view.expansions[2].parent==1)]],
+  close_view = [[api.close_view(); assert(a.nvim_get_current_win()==source)]],
+  gd = [[a.nvim_win_set_cursor(dup,{3,2}); key("gd"); assert(vim.fn.expand("%:t")=="target.lua")]],
+  leave = [[vim.cmd("enew")]],
+}) do
+  user[label .. " follows a split after the original view window is reused"] = function()
+    child.lua([[
+      vim.cmd("EwaiExpand")
+      former=state.win
+      vim.cmd("split")
+      dup=a.nvim_get_current_win()
+      a.nvim_set_current_win(former)
+      vim.cmd("enew")
+      other=a.nvim_get_current_buf()
+      vim.wo[former][0].statuscolumn="TEST"
+      a.nvim_set_current_win(dup)
+    ]])
+    child.lua(action)
+    eq(
+      child.lua_get("{a.nvim_win_get_buf(former)==other,vim.wo[former][0].statuscolumn}"),
+      { true, "TEST" }
+    )
+    if label == "collapse" or label == "expand" then
+      eq(child.lua_get("{state.view.win==dup,state.win==dup}"), { true, true })
+    else
+      eq(child.lua_get("{state.view==nil,state.win==source}"), { true, true })
+    end
+  end
+end
+
+for opener, open in pairs({
+  ai = [[expand({symbol="foo",line=2,layout="split"})]],
+  user = [[vim.cmd("EwaiExpand")]],
+}) do
+  for label, action in pairs({
+    q = [[key("q")]],
+    close_view = [[api.close_view()]],
+    gd = [[a.nvim_win_set_cursor(0,{3,2}); key("gd")]],
+    replace = [[a.nvim_set_current_win(source); here=other_source(); vim.cmd("EwaiExpand")]],
+  }) do
+    user[opener .. " split moved to another tab: " .. label] = function()
+      child.lua(open)
+      child.lua([[
+        old=state.view
+        key("<C-w>T")
+        assert(#a.nvim_list_tabpages()==2 and a.nvim_get_current_buf()==old.buf)
+      ]])
+      child.lua(action)
+      eq(child.lua_get("{#a.nvim_list_tabpages(),a.nvim_buf_is_valid(old.buf)}"), { 1, false })
+      if label == "replace" then
+        eq(
+          child.lua_get("{state.view.origin.win==here,a.nvim_buf_get_name(0)}"),
+          { true, "ewai://next_fn" }
+        )
+      else
+        eq(
+          child.lua_get("{state.view==nil,a.nvim_get_current_win()==source,vim.fn.expand('%:t')}"),
+          { true, true, label == "gd" and "target.lua" or "caller.lua" }
+        )
+      end
+    end
+  end
+end
+
+for label, action in pairs({
+  location = [[assert(api.get_location({}).file=="caller.lua")]],
+  open = [[assert(api.open({file="other.lua"}).file=="other.lua")]],
+  expand = [[expand(); assert(state.view.buf~=old.buf); api.close_view()]],
+  close = [[assert(rpc.dispatch("close_view").error.code=="NO_VIEW"); api.get_location({})]],
+}) do
+  user[label .. " recovers after a silent view close"] = function()
+    child.lua([[
+      vim.cmd("EwaiExpand")
+      old=state.view
+      vim.cmd("noautocmd close")
+      assert(state.view==old and not a.nvim_buf_is_valid(old.buf))
+    ]])
+    child.lua(action)
+    eq(child.lua_get("{state.view==nil,state.win==source}"), { true, true })
+  end
+end
+
+user["an undisplayed view is forgotten even if its buffer survives"] = function()
+  child.lua([[
+    api.get_location({})
+    here=other_source()
+    vim.cmd("EwaiExpand")
+    old=state.view
+    vim.bo.bufhidden="hide"
+    vim.cmd("noautocmd close")
+    assert(a.nvim_buf_is_valid(old.buf))
+  ]])
+  eq(
+    child.lua_get("{api.get_location({}).file,state.view==nil,state.win==source}"),
+    { "caller.lua", true, true }
+  )
+end
+
+user["a WinClosed error after wiping the old buffer keeps the replacement"] = function()
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    old=state.view
+    here=other_source()
+    a.nvim_create_autocmd("WinClosed",{pattern=tostring(old.win),once=true,callback=function()
+      fired=true
+      error("boom")
+    end})
+    vim.cmd("EwaiExpand")
+    assert(fired)
+  ]])
+  eq(
+    child.lua_get([[{a.nvim_buf_is_valid(old.buf),state.view.origin.win==here,
+    state.win==a.nvim_get_current_win(),a.nvim_buf_get_name(0),notice==nil}]]),
+    { false, true, true, "ewai://next_fn", true }
+  )
+end
+
+local function duplicate_view()
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    tracked=state.win
+    vim.cmd("split")
+    dup=a.nvim_get_current_win()
+    a.nvim_win_set_cursor(dup,{2,6})
+  ]])
+end
+
+user["q closes the duplicate first and returns to the source"] = function()
+  duplicate_view()
+  child.lua([[
+    a.nvim_create_autocmd("WinClosed",{once=true,callback=function(ev)
+      closed=tonumber(ev.match)
+    end})
+    key("q")
+  ]])
+  eq(
+    child.lua_get("{closed==dup,state.view==nil,a.nvim_get_current_win()==source}"),
+    { true, true, true }
+  )
+end
+
+user["gd queries the source and column under the duplicate cursor"] = function()
+  duplicate_view()
+  child.lua([[key("gd")]])
+  eq(
+    child.lua_get(
+      [[{last.params.textDocument.uri==vim.uri_from_bufnr(caller),
+    last.params.position.line,last.params.position.character,a.nvim_get_current_win()==source}]]
+    ),
+    { true, 1, 6, true }
+  )
+end
+
+user["gs reads the duplicate while RPC reads the tracked window"] = function()
+  duplicate_view()
+  child.lua([[key("gs")]])
+  eq(
+    child.lua_get("{notice[1],api.get_location({}).file,state.win==tracked}"),
+    { "caller.lua:2 (depth 0)", "target.lua", true }
+  )
+end
+
+for _, lhs in ipairs({ "ze", "zE", "<CR>", ":EwaiExpand" }) do
+  user[lhs .. " reveals the expansion in the duplicate only"] = function()
+    duplicate_view()
+    child.lua(lhs == ":EwaiExpand" and [[vim.cmd("EwaiExpand")]] or "key('" .. lhs .. "')")
+    eq(
+      child.lua_get([[{state.view.expansions[2].call.col,a.nvim_win_get_cursor(dup)[1],
+      a.nvim_win_get_cursor(tracked)[1],state.win==tracked}]]),
+      { 6, 5, 3, true }
+    )
+  end
+end
+
+user["zc moves the duplicate back to the call"] = function()
+  duplicate_view()
+  child.lua([[
+    a.nvim_win_set_cursor(tracked,{1,0})
+    a.nvim_win_set_cursor(dup,{4,2})
+    key("zc")
+  ]])
+  eq(
+    child.lua_get("{a.nvim_win_get_cursor(dup),a.nvim_win_get_cursor(tracked)}"),
+    { { 2, 2 }, { 1, 0 } }
+  )
+end
+
+user["a redirected split preserves unsaved changes even with bufhidden=wipe"] = function()
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    old=state.view
+    here=other_source()
+    other=a.nvim_create_buf(true,false)
+    vim.bo[other].bufhidden="wipe"
+    a.nvim_buf_set_lines(other,0,-1,true,{"unsaved"})
+    a.nvim_create_autocmd("BufEnter",{pattern="ewai://*",once=true,callback=function()
+      vim.cmd("hide buffer "..other)
+    end})
+    vim.cmd("EwaiExpand")
+  ]])
+  eq(
+    child.lua_get([[{state.view==old,a.nvim_get_current_win()==here,
+    vim.bo[other].modified,a.nvim_buf_get_lines(other,0,-1,true)}]]),
+    { true, true, true, { "unsaved" } }
+  )
+end
+
+user["reload configures every copy and leaves the reused window alone"] = function()
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    former=state.win
+    column=vim.wo.statuscolumn
+    vim.cmd("split")
+    first=a.nvim_get_current_win()
+    vim.cmd("split")
+    second=a.nvim_get_current_win()
+    a.nvim_set_current_win(former)
+    vim.cmd("enew")
+    for _,w in ipairs({former,first,second}) do
+      vim.wo[w][0].statuscolumn="TEST"
+      vim.wo[w][0].foldenable=true
+    end
+    a.nvim_set_current_win(second)
+    vim.cmd("edit")
+    for _,w in ipairs({first,second}) do
+      assert(vim.wo[w][0].statuscolumn==column and not vim.wo[w][0].foldenable)
+    end
+    assert(state.win==state.view.win and a.nvim_win_get_buf(state.win)==state.view.buf)
+  ]])
+  eq(
+    child.lua_get("{vim.wo[former][0].statuscolumn,vim.wo[former][0].foldenable}"),
+    { "TEST", true }
+  )
+end
+
+user["reload follows a copy after closing the tracked window"] = function()
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    former=state.win
+    vim.cmd("split")
+    a.nvim_win_close(former,false)
+    vim.cmd("edit")
+  ]])
+  eq(
+    child.lua_get(
+      "{state.win==a.nvim_get_current_win(),state.view.win==state.win,vim.wo.foldenable}"
+    ),
+    { true, true, false }
+  )
+end
+
+user["floats are rejected without touching the view"] = function()
+  child.lua([[
+    expand()
+    a.nvim_open_win(caller,true,{relative="editor",row=1,col=1,width=20,height=4})
+    before=snapshot()
+    vim.cmd("EwaiExpand")
+  ]])
+  eq(
+    child.lua_get("{notice[1]:find('floating')~=nil,vim.deep_equal(before,snapshot())}"),
+    { true, true }
+  )
+end
+
+user["no word under the cursor leaves the screen unchanged"] = function()
+  child.lua([[a.nvim_win_set_cursor(0,{2,0}); before=snapshot(); vim.cmd("EwaiExpand")]])
+  eq(
+    child.lua_get("{notice[2]==vim.log.levels.ERROR,vim.deep_equal(before,snapshot())}"),
+    { true, true }
+  )
+end
+
+T["AI views take the source name without firing file autocmds"] = function()
+  child.lua([[
+    a.nvim_create_autocmd({"BufFilePre","BufFilePost"},{callback=function() renamed=true end})
+    expand()
+  ]])
+  eq(
+    child.lua_get("{a.nvim_buf_get_name(0),renamed==nil,state.view.layout}"),
+    { "ewai://root", true, "replace" }
+  )
+end
+
+T["a view name never displaces another buffer"] = function()
+  child.lua([[
+    taken=a.nvim_create_buf(false,true)
+    a.nvim_buf_set_name(taken,"ewai://root")
+    expand()
+  ]])
+  eq(
+    child.lua_get("{a.nvim_buf_get_name(0),a.nvim_buf_get_name(taken)}"),
+    { "ewai://root#2", "ewai://root" }
+  )
+end
+
+T["without a parser the name uses the file and first source line"] = function()
+  child.lua([[vim.bo.filetype="no_such_parser"; expand()]])
+  eq(child.lua_get("a.nvim_buf_get_name(0)"), "ewai://caller.lua:1")
+end
+
+for label, lines in pairs({
+  ["outside a function"] = { "-- top level", "foo()" },
+  ["inside an anonymous function"] = { "return function()", "  foo()", "end" },
+}) do
+  user["with a parser " .. label .. " the name uses the file and first line"] = function()
+    child.lua(
+      [[
+      vim.fn.writefile(...,"next.lua")
+      vim.cmd("edit next.lua")
+      assert(vim.treesitter.get_parser(0,"lua"))
+      a.nvim_win_set_cursor(0,{2,2})
+      vim.cmd("EwaiExpand")
+    ]],
+      { lines }
+    )
+    eq(child.lua_get("a.nvim_buf_get_name(0)"), "ewai://next.lua:1")
+  end
+end
+
+for label, name in pairs({ empty = "", multiline = "a\nb" }) do
+  T[label .. " function names fall back to file and line"] = function()
+    child.lua(
+      [[
+      local name=...
+      require("explore_with_ai.core.nav").enclosing_function=function() return name end
+      expand()
+    ]],
+      { name }
+    )
+    eq(child.lua_get("a.nvim_buf_get_name(0)"), "ewai://caller.lua:1")
+  end
+end
+
+T["a failed rename still opens a usable view"] = function()
+  child.lua([[
+    vim.cmd.file=function() error("rename failed") end
+    expand()
+  ]])
+  eq(
+    child.lua_get("{a.nvim_get_current_buf()==state.view.buf, vim.bo.modifiable}"),
+    { true, false }
+  )
+end
+
+user[":edit redraws current rows, marks and window options after expansion and collapse"] = function()
+  child.lua([[
+    vim.treesitter.start()
+    vim.cmd("EwaiExpand")
+    column=vim.wo.statuscolumn
+    ns=a.nvim_create_namespace("explore_with_ai_view")
+    function reload()
+      local lines=vim.tbl_map(function(row) return row.text end,state.view.rows)
+      vim.cmd("edit")
+      local marks=a.nvim_buf_get_extmarks(0,ns,0,-1,{details=true})
+      return {vim.deep_equal(lines,a.nvim_buf_get_lines(0,0,-1,true)),#marks,
+        marks[1][4].virt_lines~=nil, vim.bo.modifiable, vim.bo.buflisted, vim.bo.bufhidden,
+        vim.bo.filetype, vim.wo.foldenable, vim.wo.statuscolumn==column,
+        vim.treesitter.highlighter.active[state.view.buf]~=nil, vim.fn.maparg("ze","n",false,true).buffer}
+    end
+    expand()
+  ]])
+  eq(
+    child.lua_get("reload()"),
+    { true, 4, true, false, false, "wipe", "lua", false, true, true, 1 }
+  )
+  child.lua("api.collapse({id=2})")
+  eq(
+    child.lua_get("reload()"),
+    { true, 2, true, false, false, "wipe", "lua", false, true, true, 1 }
+  )
+  child.lua([[key("q")]])
+  eq(child.lua_get("state.view==nil"), true)
+end
+
+T[":edit retains syntax highlighting without setup or treesitter"] = function()
+  child.lua([[
+    vim.treesitter.stop()
+    vim.cmd("syntax on")
+    vim.bo.syntax="lua"
+    expand()
+    vim.cmd("edit")
+  ]])
+  eq(
+    child.lua_get("{vim.bo.syntax,vim.bo.buflisted,vim.bo.modifiable,vim.fn.synID(1,1,1)~=0}"),
+    { "lua", false, false, true }
+  )
+end
+
+user["every view key has a nonempty description"] = function()
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    local maps = a.nvim_buf_get_keymap(0, "n")
+    assert(#maps > 0)
+    for _, map in ipairs(maps) do
+      assert(map.desc and map.desc:find("%S"), map.lhs)
+    end
+  ]])
+end
+
+user["help loads which-key on demand and shows only local keys"] = function()
+  child.lua([[
+    package.loaded["which-key"] = nil
+    package.preload["which-key"] = function()
+      return { show = function(opts) options = opts end }
+    end
+    vim.cmd("EwaiExpand")
+    assert(not package.loaded["which-key"])
+    key("g?")
+  ]])
+  eq(child.lua_get("options"), { global = false })
+  eq(child.lua_get("{#a.nvim_list_wins(), a.nvim_get_current_win() == state.win}"), { 2, true })
+end
+
+for label, stub in pairs({
+  ["require fails"] = [[package.preload["which-key"] = function() error("load failed") end]],
+  ["show is not a function"] = [[package.loaded["which-key"] = { show = true }]],
+  ["show fails"] = [[package.loaded["which-key"] = { show = function() error("show failed") end }]],
+}) do
+  user["help falls back when " .. label] = function()
+    child.lua([[vim.cmd("EwaiExpand")]])
+    child.lua(stub)
+    child.lua([[key("g?")]])
+    eq(child.lua_get([[a.nvim_win_get_config(0).relative]]), "editor")
+    eq(child.lua_get([[vim.fn.search("Show view keys", "nw") > 0]]), true)
+  end
+end
+
+user["without which-key the built-in list shows all keys and preserves state"] = function()
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    before=vim.deepcopy(state)
+    keys={}
+    for _,lhs in ipairs({"ze","<CR>","zE","zc","gd","gs","q","g?"}) do
+      keys[lhs]=assert(vim.fn.maparg(lhs,"n",false,true).desc)
+    end
+    key("g?")
+    assert(vim.wo.winfixbuf)
+    lines=a.nvim_buf_get_lines(0,0,-1,true)
+    for _,line in ipairs(lines) do
+      local lhs,desc=line:match("^%s*(%S+)%s+(.-)%s*$")
+      assert(keys[lhs]==desc,line)
+      keys[lhs]=nil
+    end
+  ]])
+  eq(
+    child.lua_get([[{a.nvim_win_get_config(0).relative~="",next(keys)==nil,
+    vim.deep_equal(state,before)}]]),
+    { true, true, true }
+  )
+end
+
+for _, lhs in ipairs({ "q", "<Esc>", "g?" }) do
+  user["closing help with " .. lhs .. " restores the view cursor"] = function()
+    child.lua(
+      [[
+      vim.cmd("EwaiExpand")
+      a.nvim_win_set_cursor(0,{3,4})
+      key("g?")
+      key("j")
+      key(...)
+    ]],
+      { lhs }
+    )
+    eq(
+      child.lua_get(
+        "{#a.nvim_list_wins(),a.nvim_get_current_win()==state.win,a.nvim_win_get_cursor(0)}"
+      ),
+      { 2, true, { 3, 4 } }
+    )
+  end
+end
+
+user["leaving help closes only the float"] = function()
+  child.lua([[
+    vim.cmd("EwaiExpand")
+    key("g?")
+    popup=a.nvim_get_current_win()
+    a.nvim_set_current_win(source)
+  ]])
+  eq(
+    child.lua_get(
+      "{a.nvim_win_is_valid(popup),a.nvim_get_current_win()==source,a.nvim_win_is_valid(state.view.win)}"
+    ),
+    { false, true, true }
+  )
+end
+
 return T

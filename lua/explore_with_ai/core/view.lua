@@ -189,6 +189,20 @@ function M.calls(buf, first, last)
   return found
 end
 
+--- Count only whole symbols, using the same byte offsets as find().
+---@param text string
+---@param symbol string
+---@param col integer
+---@return integer?
+function M.occurrence(text, symbol, col)
+  local matches = require("explore_with_ai.core.focus").find_symbol({ text }, 1, symbol)
+  for i, match in ipairs(matches or {}) do
+    if match[2] <= col and col < match[3] then
+      return i
+    end
+  end
+end
+
 ---@param view explore_with_ai.core.view.View
 ---@param exp_id integer
 ---@param lnum integer
@@ -509,8 +523,9 @@ end
 ---@param call integer
 ---@param first integer
 ---@param count integer
-function M.reveal(view, call, first, count)
-  api.nvim_win_call(view.win, function()
+---@param win? integer
+function M.reveal(view, call, first, count, win)
+  api.nvim_win_call(win or view.win, function()
     api.nvim_win_set_cursor(0, { first, 0 })
     local height = api.nvim_win_get_height(0)
     local size =
