@@ -230,14 +230,15 @@ lua/explore_with_ai/
 `position = "eol"` の解説は、`virt_text`（`virt_text_pos = "eol"`）で、コードと同じ行の右に出す。
 
 ```
-local x = 1  AI 2: ここで初期化
+local x = 1 ▍ここで初期化 2
 ```
 
-- **形**：` AI <id>: <text> `。`AI <id>:` は `ExploreWithAiAnnotationTitle`、本文は `ExploreWithAiAnnotation` の色にし、両端に空白を 1 つずつ付ける。枠は付けない。タブは空白 1 つに置き換える。
+- **形**：`▍<text> <id> `（最後に空白 1 つ）。短いメモでは見出しが本文より目立つので、`AI` は付けず、id は本文の後ろに薄く出す。枠は付けない。タブは空白 1 つに置き換える。
+- **色**：`▍` は `ExploreWithAiAnnotationSign`、本文と空白は `ExploreWithAiAnnotation`、id は `ExploreWithAiAnnotationId`。`▍` と id は `ExploreWithAiAnnotation` に重ねて指定し、背景を揃える。
 - **同じ行に複数あるとき**：1 つの extmark に、id の順に横に並べる。枠の解説とは extmark を分ける。
 - **使える幅**：その行のいちばん下の画面行で、行末より右に残っているマス。行末の位置は `virtcol("$")` で調べる（`showbreak` や inlay hint の幅も入る）。`wrap` なら本文の幅で割った余りを使い、`nowrap` なら左端までスクロールしている前提で計算する。
-- **収まらないとき**：その行のメモを全部並べて収まらなければ、入るところまで出して `…` で切る（全角の文字を途中で切らない）。
-- **行末に場所がないとき**：収まらず、残りが 20 マスより狭いときは、その行のメモを全部、`above` の解説と同じ描き方で行の上に出す（何も見えなくなるのを防ぐ）。`above` の解説と一緒に id の順に並べる。`state` と戻り値の `position` は `eol` のまま。描き直すたびに決め直すので、広くなれば行末に戻る。
+- **収まらないとき**：その行のメモを全部並べて収まらなければ、本文だけを縮めて `…` で切る（全角の文字を途中で切らない）。`▍` と id は、どのメモでも必ず残す。本文に使える幅から、全部の本文が収まるいちばん大きい上限（1 つの本文あたりのマス数）を決め、それより長い本文だけをその幅に切る。
+- **行末に場所がないとき**：収まらず、残りが 20 マスより狭いか、本文の上限が 4 マスより小さくなるときは、その行のメモを全部、`above` の解説と同じ描き方で行の上に出す（何も見えなくなるのを防ぐ）。`above` の解説と一緒に id の順に並べる。`state` と戻り値の `position` は `eol` のまま。描き直すたびに決め直すので、広くなれば行末に戻る。
 - 描き直しの条件に `wrap`・`linebreak`・`showbreak`・`breakindent`・`list` は足さない。次に描き直すときに直ればよい。
 - 診断など、ほかのプラグインの行末の表示の幅は数えない。
 
@@ -397,7 +398,8 @@ view = {
 | `ExploreWithAiAnnotation` | 解説の本文と、枠の中の背景 | `NormalFloat` にリンク |
 | `ExploreWithAiAnnotationBorder` | 解説の枠 | `FloatBorder` にリンク |
 | `ExploreWithAiAnnotationTitle` | 解説の見出し（`AI 1`） | `FloatTitle` にリンク |
-| `ExploreWithAiAnnotationSign` | 枠を描けないときの目印（`▍`） | `DiagnosticInfo` にリンク |
+| `ExploreWithAiAnnotationSign` | 枠を描けないときと、行末のメモの目印（`▍`） | `DiagnosticInfo` にリンク |
+| `ExploreWithAiAnnotationId` | 行末のメモの id | `Comment` にリンク |
 | `ExploreWithAiExp1` 〜 `ExploreWithAiExp5` | 展開した行の背景。深さごと | `Normal` の `bg` から、深さごとに少しずつずらした色。`Normal` に `bg` がなければ `CursorLine` にリンク |
 
 カラースキームを切り替えても消えないように、`ColorScheme` と `OptionSet background` の autocmd で定義し直す（カラースキームを指定していないと、`background` を変えても `ColorScheme` は発火しない）。`ExploreWithAiFocusLine` の色もここで計算し直す。`setup()` を通らない使い方のために、`focus` も描く前に毎回定義する（`default = true` なので、ユーザーが付けた色は上書きしない）。
