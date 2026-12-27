@@ -95,7 +95,7 @@ T["eol notes share a mark and coexist with an above annotation"] = function()
     "  ╭─ AI 2 ─╮",
     "  │ above  │",
     "  ╰────────╯",
-    "  two  AI 1: first  AI 3: last",
+    "  two ▍first 1 ▍last 3",
     "three",
     "four",
   })
@@ -129,7 +129,7 @@ T["all notes fall back above line 1 in ID order and return after widening"] = fu
     "╭─ AI 2 ─╮",
     "│ middle │",
     "╰────────╯",
-    code .. "  AI 1: first  AI 3: last",
+    code .. " ▍first 1 ▍last 3",
     "  two",
     "three",
     "four",
@@ -152,7 +152,7 @@ T["wrap uses the last screen row"] = function()
   child.wo.wrap = true
   child.api.nvim_buf_set_lines(0, 0, 1, false, { ("x"):rep(65) })
   call("annotate", { line = 1, position = "eol", text = "note" })
-  eq(screen()[2], "xxxxx  AI 1: note")
+  eq(screen()[2], "xxxxx ▍note 1")
 end
 
 T["nowrap leaves no room beyond the right edge"] = function()
@@ -179,7 +179,7 @@ T["the gap after the code counts against the room for a note"] = function()
   local code = ("x"):rep(39)
   child.api.nvim_buf_set_lines(0, 0, 1, false, { code })
   call("annotate", { line = 1, position = "eol", text = ("y"):rep(30) })
-  eq(screen()[1], code .. "  AI 1: " .. ("y"):rep(12) .. "…")
+  eq(screen()[1], code .. " ▍" .. ("y"):rep(15) .. "… 1")
 end
 
 for name, newline in pairs({ CR = "\r", LF = "\n", CRLF = "\r\n" }) do
@@ -201,7 +201,7 @@ end
 T["eol notes can be hidden, updated, listed and removed without edits"] = function()
   child.lua("seq = vim.fn.undotree().seq_last")
   eq(call("annotate", { line = 1, position = "eol", text = "old" }).position, "eol")
-  eq(screen(), { "one  AI 1: old", "  two", "three", "four" })
+  eq(screen(), { "one ▍old 1", "  two", "three", "four" })
   child.lua("api.toggle_annotations()")
   eq(call("update_annotation", { id = 1, text = "new" }).hidden, true)
   eq(screen()[1], "one")
@@ -210,7 +210,7 @@ T["eol notes can be hidden, updated, listed and removed without edits"] = functi
     annotations = { { id = 1, file = "", line = 1, position = "eol", text = "new" } },
   })
   child.lua("api.toggle_annotations()")
-  eq(screen()[1], "one  AI 1: new")
+  eq(screen()[1], "one ▍new 1")
   call("remove_annotation", { id = 1 })
   eq(screen()[1], "one")
   eq(child.bo.modified, false)

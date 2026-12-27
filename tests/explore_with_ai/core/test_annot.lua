@@ -154,6 +154,7 @@ T["the highlight groups follow float defaults and respect overrides"] = function
     Border = "FloatBorder",
     Title = "FloatTitle",
     Sign = "DiagnosticInfo",
+    Id = "Comment",
   }) do
     eq(
       child.lua_get(
@@ -170,19 +171,21 @@ T["the highlight groups follow float defaults and respect overrides"] = function
   eq(child.lua_get([[annot._border("none")]]), "rounded")
 end
 
-T["eol highlights the title and replaces tabs with one space"] = function()
-  eq(child.lua_get([[annot._eol_text({ { id = 12, text = "a\tb" } }, 13)]]), {
-    { " ", "ExploreWithAiAnnotation" },
-    { "AI 12:", "ExploreWithAiAnnotationTitle" },
-    { " a b ", "ExploreWithAiAnnotation" },
+T["eol stacks the sign and id on the body and replaces tabs with one space"] = function()
+  local body = "ExploreWithAiAnnotation"
+  eq(child.lua_get([[annot._eol_text({ { id = 12, text = "a\tb" } }, 8)]]), {
+    { "▍", { body, "ExploreWithAiAnnotationSign" } },
+    { "a b ", body },
+    { "12", { body, "ExploreWithAiAnnotationId" } },
+    { " ", body },
   })
 end
 
-local function eol(text, room)
+local function eol(items, room)
   return child.lua(
     [[
-    local text, room = ...
-    local chunks = annot._eol_text({ { id = 1, text = text } }, room)
+    local items, room = ...
+    local chunks = annot._eol_text(items, room)
     if not chunks then
       return false
     end
@@ -190,38 +193,60 @@ local function eol(text, room)
     assert(vim.fn.strdisplaywidth(note) <= room)
     return note
   ]],
-    { text, room }
+    { items, room }
   )
 end
 
-T["a short note can use fewer than 20 cells"] = function()
-  eq(eol("x", 9), " AI 1: x ")
-  eq(eol("x", 8), false)
+local function single(text, room, id)
+  return eol({ { id = id or 1, text = text } }, room)
 end
 
-T["overflow falls back below 20 cells and truncates at 20"] = function()
-  eq(eol(("x"):rep(15), 19), false)
-  eq(eol(("x"):rep(15), 20), " AI 1: " .. ("x"):rep(12) .. "…")
+T["a short note can use fewer than 20 cells"] = function()
+  eq(single("x", 5), "▍x 1 ")
+  eq(single("x", 4), false)
+end
+
+T["overflow falls back below 20 cells and keeps the id at 20"] = function()
+  eq(single(("x"):rep(17), 19), false)
+  eq(single(("x"):rep(17), 20), "▍" .. ("x"):rep(15) .. "… 1 ")
+end
+
+T["truncation reserves every digit of the id"] = function()
+  eq(single(("x"):rep(17), 20, 123), "▍" .. ("x"):rep(13) .. "… 123 ")
 end
 
 T["truncation leaves a spare cell before splitting a wide character"] = function()
-  eq(eol(("日"):rep(10), 21), " AI 1: " .. ("日"):rep(6) .. "…")
+  eq(single(("日"):rep(10), 20), "▍" .. ("日"):rep(7) .. "… 1 ")
 end
 
 T["truncation keeps combining characters with their base"] = function()
   local accent = "e\204\129"
-  eq(eol(accent:rep(15), 20), " AI 1: " .. accent:rep(12) .. "…")
+  eq(single(accent:rep(17), 20), "▍" .. accent:rep(15) .. "… 1 ")
 end
 
-T["the ellipsis can take two cells"] = function()
+T["the sign and ellipsis can each take two cells"] = function()
   child.o.ambiwidth = "double"
-  eq(eol(("x"):rep(15), 20), " AI 1: " .. ("x"):rep(11) .. "…")
+  eq(single(("x"):rep(17), 20), "▍" .. ("x"):rep(13) .. "… 1 ")
 end
 
-T["several notes share one width budget"] = function()
-  local chunks =
-    child.lua_get([[annot._eol_text({ { id = 1, text = "a" }, { id = 2, text = "bcdef" } }, 20)]])
-  eq(chunks[6], { " bcd…", "ExploreWithAiAnnotation" })
+T["long notes share a cap and keep both ids even with a spare cell"] = function()
+  local items = { { id = 1, text = "abcdefgh" }, { id = 2, text = "ijklmnop" } }
+  eq(eol(items, 21), "▍abcde… 1 ▍ijklm… 2 ")
+end
+
+T["a short note leaves the rest of its share for a longer note"] = function()
+  local items = { { id = 1, text = "abcdefghijkl" }, { id = 2, text = "ok" } }
+  eq(eol(items, 20), "▍abcdefghi… 1 ▍ok 2 ")
+end
+
+T["all notes fall back when the text cap drops below four cells"] = function()
+  local items = {
+    { id = 1, text = "first" },
+    { id = 2, text = "second" },
+    { id = 3, text = "third" },
+  }
+  eq(eol(items, 23), false)
+  eq(eol(items, 24), "▍fir… 1 ▍sec… 2 ▍thi… 3 ")
 end
 
 return T
